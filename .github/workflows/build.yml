@@ -1,4 +1,4 @@
-name: Gerar APK
+name: Gerar APK Painel Palio
 
 on:
   push:
@@ -11,17 +11,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - name: Organizar arquivos
-        run: |
-          mkdir -p app/src/main/java/br/com/painel app/src/main/res/mipmap-xxhdpi app/src/main/res/drawable-nodpi
-          mv app-build.gradle app/build.gradle
-          mv AndroidManifest.xml app/src/main/
-          mv *.java app/src/main/java/br/com/painel/
-          mv ic_launcher.png app/src/main/res/mipmap-xxhdpi/
-          mv car_palio.webp app/src/main/res/drawable-nodpi/
+    steps:
+      - uses: actions/checkout@v4  # Baixa o código do seu repositório
 
       - uses: actions/setup-java@v4
         with:
@@ -35,10 +27,10 @@ jobs:
       - name: Compilar
         run: gradle assembleDebug --no-daemon
 
-      - name: Nomear o APK
+      - name: Renomear APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Painel-Launcher.apk
 
-      - name: Publicar o APK para download
+      - name: Publicar o APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
