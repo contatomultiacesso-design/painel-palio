@@ -16,12 +16,12 @@ jobs:
 
       - name: Organizar arquivos
         run: |
-          mkdir -p app/src/main/java/br/com/painel app/src/main/assets app/src/main/res/mipmap-xxhdpi
+          mkdir -p app/src/main/java/br/com/painel app/src/main/res/mipmap-xxhdpi app/src/main/res/drawable-nodpi
           mv app-build.gradle app/build.gradle
           mv AndroidManifest.xml app/src/main/
-          mv MainActivity.java BootReceiver.java app/src/main/java/br/com/painel/
-          mv index.html app/src/main/assets/
+          mv *.java app/src/main/java/br/com/painel/
           mv ic_launcher.png app/src/main/res/mipmap-xxhdpi/
+          mv car_palio.webp app/src/main/res/drawable-nodpi/
 
       - uses: actions/setup-java@v4
         with:
@@ -35,9 +35,12 @@ jobs:
       - name: Compilar
         run: gradle assembleDebug --no-daemon
 
+      - name: Nomear o APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk Painel-Launcher.apk
+
       - name: Publicar o APK para download
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Painel Palio (última versão)
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: Painel-Launcher.apk
