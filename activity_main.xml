@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootPanel" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="10dp" android:background="#080E18">
+    <TextView android:id="@+id/clock" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center" android:text="18:30" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="VELOCIDADE" android:textColor="#91A6C2"/>
+            <TextView android:id="@+id/speed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="#FFFFFF" android:textSize="64sp" android:textStyle="bold"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="km/h" android:textColor="#91A6C2"/>
+            <TextView android:id="@+id/trip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:text="0,0 km" android:textColor="#FFFFFF" android:textSize="22sp"/>
+        </LinearLayout>
+        <ImageView android:id="@+id/carImage" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:src="@drawable/car_palio" android:contentDescription="Imagem do carro Palio" android:scaleType="fitCenter"/>
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="VIAGEM" android:textColor="#91A6C2"/>
+            <TextView android:id="@+id/stats" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:text="Máx — • Média — • Alt. — • Rumo —" android:textColor="#FFFFFF" android:textSize="14sp"/>
+        </LinearLayout>
+    </LinearLayout>
+    <TextView android:id="@+id/nowPlaying" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Nenhuma música" android:textColor="#FFFFFF" android:singleLine="true"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/btnWaze" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Waze"/>
+        <Button android:id="@+id/btnMaps" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Maps"/>
+        <Button android:id="@+id/btnSpotify" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Spotify"/>
+        <Button android:id="@+id/btnYtMusic" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="YT Music"/>
+        <Button android:id="@+id/btnFullscreen" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Tela cheia"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/btnTheme" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Tema"/>
+        <Button android:id="@+id/btnLight" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Modo leve"/>
+        <Button android:id="@+id/btnScan" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Ler USB"/>
+    </LinearLayout>
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/musicList" android:layout_width="match_parent"
+        android:layout_height="110dp" android:background="#182438"/>
+</LinearLayout>
