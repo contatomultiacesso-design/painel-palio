@@ -29,6 +29,10 @@ class HomeView extends View {
         void onApps();
         void onSettings();
         void onGps();
+        void onMusic();
+        void onPlayPause();
+        void onNext();
+        void onPrev();
     }
 
     static final int SLOTS = 5;
@@ -41,6 +45,10 @@ class HomeView extends View {
     boolean gpsOn, hasAlt;
     int speed, maxSpeed, avgSpeed, ramFree, alt, heading = -1;
     float tripKm;
+    String nowTitle = "M\u00fasica", nowArtist = "";
+    boolean nowPlaying;
+    float nowProgress;
+    Bitmap nowArt;
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bg = new Paint();
@@ -52,6 +60,7 @@ class HomeView extends View {
     private final RectF[] slotRect = new RectF[SLOTS + 1];
     private final RectF gpsRect = new RectF();
     private final RectF setRect = new RectF();
+    private final RectF miniRect = new RectF(), playRect = new RectF(), prevRect = new RectF(), nextRect = new RectF();
     private final String[] labels = new String[SLOTS];
     private final Drawable[] icons = new Drawable[SLOTS];
     private Bitmap car;
@@ -150,7 +159,7 @@ class HomeView extends View {
         drawPanels();
         drawTop();
         drawShortcuts();
-        txt("Toque longo em um atalho para trocar o app", 89, 97.5f, 1.9f, 0xFF4F5F76, Paint.Align.CENTER, norm);
+        drawMini();
     }
 
     private void txt(String s, float vx, float vy, float size, int color, Paint.Align al, Typeface tf) {
@@ -181,7 +190,7 @@ class HomeView extends View {
             cv.drawBitmap(car, null, rf, p);
             p.setAlpha(255);
         }
-        txt(carName, 89, 76.5f, 2.6f, MUTED, Paint.Align.CENTER, norm);
+        txt(carName, 89, 74.3f, 2.4f, MUTED, Paint.Align.CENTER, norm);
     }
 
     private void drawPanels() {
@@ -283,7 +292,7 @@ class HomeView extends View {
     }
 
     private void drawShortcuts() {
-        float bw = 27, gap = 1.5f, skew = 3, y1 = 80, y2 = 92;
+        float bw = 27, gap = 1.5f, skew = 3, y1 = 77, y2 = 87;
         float startX = (178 - (6 * bw + 5 * gap)) / 2f;
         int soft = mix(accent, 0xFF0B1220, 0.38f);
         for (int i = 0; i <= SLOTS; i++) {
@@ -327,6 +336,93 @@ class HomeView extends View {
             }
             txt(label, x + bw / 2f + (ic ? 3.5f : 0), cy + 1.1f, size, Color.WHITE, Paint.Align.CENTER, bold);
         }
+    }
+
+    private String fit(String s, float size, Typeface tf, float maxV) {
+        if (s == null) return "";
+        p.setTypeface(tf);
+        p.setTextSize(size * u);
+        int n = p.breakText(s, true, maxV * u, null);
+        return n >= s.length() ? s : s.substring(0, Math.max(0, n - 1)) + "\u2026";
+    }
+
+    private void glyph(int type, float cx, float cy, float r) {
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        p.setColor(Color.WHITE);
+        float x = X(cx), y = Y(cy), s = r * u;
+        path.reset();
+        switch (type) {
+            case 2:
+                path.moveTo(x - 0.3f * s, y - 0.5f * s);
+                path.lineTo(x - 0.3f * s, y + 0.5f * s);
+                path.lineTo(x + 0.55f * s, y);
+                path.close();
+                cv.drawPath(path, p);
+                break;
+            case 3:
+                rf.set(x - 0.45f * s, y - 0.45f * s, x - 0.12f * s, y + 0.45f * s);
+                cv.drawRect(rf, p);
+                rf.set(x + 0.12f * s, y - 0.45f * s, x + 0.45f * s, y + 0.45f * s);
+                cv.drawRect(rf, p);
+                break;
+            case 1:
+                path.moveTo(x - 0.45f * s, y - 0.42f * s);
+                path.lineTo(x - 0.45f * s, y + 0.42f * s);
+                path.lineTo(x + 0.25f * s, y);
+                path.close();
+                cv.drawPath(path, p);
+                rf.set(x + 0.3f * s, y - 0.42f * s, x + 0.46f * s, y + 0.42f * s);
+                cv.drawRect(rf, p);
+                break;
+            default:
+                path.moveTo(x + 0.45f * s, y - 0.42f * s);
+                path.lineTo(x + 0.45f * s, y + 0.42f * s);
+                path.lineTo(x - 0.25f * s, y);
+                path.close();
+                cv.drawPath(path, p);
+                rf.set(x - 0.46f * s, y - 0.42f * s, x - 0.3f * s, y + 0.42f * s);
+                cv.drawRect(rf, p);
+        }
+    }
+
+    private void drawMini() {
+        float x1 = 4.25f, x2 = 173.75f, y1 = 89.5f, y2 = 98.5f;
+        miniRect.set(X(x1), Y(y1), X(x2), Y(y2));
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        p.setColor(0x14FFFFFF);
+        cv.drawRoundRect(miniRect, 1.6f * u, 1.6f * u, p);
+        // progresso
+        p.setColor(TRACK);
+        cv.drawRect(X(x1 + 2), Y(y1 + 0.4f), X(x2 - 2), Y(y1 + 0.9f), p);
+        p.setColor(accent);
+        cv.drawRect(X(x1 + 2), Y(y1 + 0.4f), X(x1 + 2 + (x2 - x1 - 4) * Math.min(1f, nowProgress)), Y(y1 + 0.9f), p);
+        // capa
+        rf.set(X(6.5f), Y(91.2f), X(6.5f) + 5.8f * u, Y(91.2f) + 5.8f * u);
+        if (nowArt != null) {
+            p.setColor(Color.WHITE);
+            cv.drawBitmap(nowArt, null, rf, p);
+        } else {
+            p.setColor(0xFF142033);
+            cv.drawRoundRect(rf, 0.8f * u, 0.8f * u, p);
+            p.setColor(accent);
+            cv.drawCircle(rf.centerX(), rf.centerY(), 1.3f * u, p);
+        }
+        txt(fit(nowTitle, 3.0f, bold, 118), 14, 94.6f, 3.0f, Color.WHITE, Paint.Align.LEFT, bold);
+        txt(fit(nowArtist, 2.2f, norm, 118), 14, 97.4f, 2.2f, MUTED, Paint.Align.LEFT, norm);
+        float cy = 94.4f;
+        prevRect.set(X(143.5f), Y(cy - 4.4f), X(152.5f), Y(cy + 4.4f));
+        playRect.set(X(153.5f), Y(cy - 4.4f), X(163.5f), Y(cy + 4.4f));
+        nextRect.set(X(164.5f), Y(cy - 4.4f), X(173.5f), Y(cy + 4.4f));
+        p.setColor(0xFF142033);
+        cv.drawCircle(X(148), Y(cy), 2.9f * u, p);
+        cv.drawCircle(X(169), Y(cy), 2.9f * u, p);
+        p.setColor(accent);
+        cv.drawCircle(X(158.5f), Y(cy), 3.5f * u, p);
+        glyph(0, 148, cy, 2.9f);
+        glyph(nowPlaying ? 3 : 2, 158.5f, cy, 3.5f);
+        glyph(1, 169, cy, 2.9f);
     }
 
     private static int mix(int a, int b, float t) {
@@ -378,5 +474,9 @@ class HomeView extends View {
         else if (i == SLOTS) listener.onApps();
         else if (setRect.contains(x, y)) listener.onSettings();
         else if (gpsRect.contains(x, y)) listener.onGps();
+        else if (playRect.contains(x, y)) listener.onPlayPause();
+        else if (prevRect.contains(x, y)) listener.onPrev();
+        else if (nextRect.contains(x, y)) listener.onNext();
+        else if (miniRect.contains(x, y)) listener.onMusic();
     }
 }
