@@ -26,6 +26,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.provider.Settings;
+import android.text.InputFilter;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -35,6 +36,7 @@ import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
@@ -84,6 +86,31 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     private int maxSpeed, nSpeed, theme, pickSlot = -1;
     private long sumSpeed, lastLoad;
     private BroadcastReceiver mediaRx;
+    private boolean light, sportOn, soundOn = true, resumed;
+    private int soundVol = 1;
+    private EngineSound engine;
+    private ObdClient obd;
+    private static final float[] VOLS = {0.25f, 0.5f, 0.8f};
+    private static final String[] VOL_NAMES = {"Baixo", "M\u00e9dio", "Alto"};
+    private static final String BT_PERM = "android.permission.BLUETOOTH_CONNECT";
+
+    private final ObdClient.Listener obdListener = new ObdClient.Listener() {
+        @Override
+        public void onObd(int rpm, int throttlePct) {
+            engine.setObd(rpm, throttlePct);
+        }
+
+        @Override
+        public void onStatus(final String s) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    home.sportInfo = s;
+                    home.refresh();
+                }
+            });
+        }
+    };
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -123,6 +150,11 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         prefs = getSharedPreferences("painel", MODE_PRIVATE);
         theme = prefs.getInt("theme", 0);
         gpsWanted = prefs.getBoolean("gps", true);
+        light = prefs.getBoolean("light", false);
+        soundOn = prefs.getBoolean("sound", true);
+        soundVol = Math.max(0, Math.min(2, prefs.getInt("svol", 1)));
+        engine = new EngineSound();
+        obd = new ObdClient(this, obdListener);
         player = Player.get(this);
 
         root = new FrameLayout(this);
@@ -130,6 +162,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         home = new HomeView(this);
         home.listener = this;
         home.setTheme(theme);
+        home.setLight(light);
+        home.plate = prefs.getString("plate", "");
         root.addView(home, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         buildDrawer();
@@ -172,6 +206,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        updateEngine();
         refreshShortcuts();
         handler.removeCallbacks(tick);
         handler.post(tick);
@@ -188,6 +224,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
+        updateEngine();
         handler.removeCallbacks(tick);
         handler.removeCallbacks(progress);
         pauseGps();
@@ -198,6 +236,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
         player.removeListener(playerListener);
+        engine.stop();
+        obd.stop();
         pauseGps();
         try {
             unregisterReceiver(mediaRx);
@@ -262,6 +302,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         List<String> need = new ArrayList<String>();
         if (!hasLoc()) need.add(Manifest.permission.ACCESS_FINE_LOCATION);
         if (!granted(audioPerm())) need.add(audioPerm());
+        if (Build.VERSION.SDK_INT >= 31 && !granted(BT_PERM)) need.add(BT_PERM);
         if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), REQ_PERM);
     }
 
@@ -276,8 +317,10 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     if (gpsWanted) startGps();
                 } else {
                     home.gpsText = "Permita a localiza\u00e7\u00e3o";
-                    home.invalidate();
+                    home.refresh();
                 }
+            } else if (perms[i].equals(BT_PERM)) {
+                if (ok) updateEngine();
             } else if (perms[i].equals(audioPerm())) {
                 if (ok) loadLibrary();
                 else music.setStatus("Permita o acesso aos arquivos de m\u00fasica");
@@ -344,7 +387,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         if (!c.equals(home.clock) || !d.equals(home.date)) {
             home.clock = c;
             home.date = d;
-            home.invalidate();
+            home.refresh();
         }
     }
 
@@ -356,7 +399,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
             int pct = (int) (100L * mi.availMem / Math.max(1L, mi.totalMem));
             if (pct != home.ramFree) {
                 home.ramFree = pct;
-                home.invalidate();
+                home.refresh();
             }
         } catch (Exception ignored) {
         }
@@ -369,7 +412,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
             lm = (LocationManager) getSystemService(LOCATION_SERVICE);
             if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 home.gpsText = "GPS do aparelho desligado";
-                home.invalidate();
+                home.refresh();
                 return;
             }
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this);
@@ -381,7 +424,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         } catch (IllegalArgumentException e) {
             home.gpsText = "Sem GPS neste aparelho";
         }
-        home.invalidate();
+        home.refresh();
     }
 
     private void pauseGps() {
@@ -394,6 +437,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         gpsOn = false;
         home.gpsOn = false;
         home.speed = 0;
+        if (engine != null) engine.setGpsSpeed(0f);
         last = null;
     }
 
@@ -401,6 +445,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     public void onLocationChanged(Location loc) {
         int s = loc.hasSpeed() ? Math.round(loc.getSpeed() * 3.6f) : 0;
         if (s < 3) s = 0;
+        engine.setGpsSpeed(s);
         home.speed = s;
         if (s > maxSpeed) maxSpeed = s;
         if (s > 0) {
@@ -423,7 +468,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         home.alt = (int) loc.getAltitude();
         if (loc.hasBearing() && s > 0) home.heading = (int) loc.getBearing();
         home.gpsText = "GPS ativo";
-        home.invalidate();
+        home.refresh();
     }
 
     @Override
@@ -433,7 +478,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     @Override
     public void onProviderDisabled(String provider) {
         home.gpsText = "GPS do aparelho desligado";
-        home.invalidate();
+        home.refresh();
     }
 
     @Override
@@ -452,7 +497,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
             else askPermissions();
         }
         prefs.edit().putBoolean("gps", gpsWanted).apply();
-        home.invalidate();
+        home.refresh();
     }
 
     // ---------- musica ----------
@@ -484,17 +529,17 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         home.nowArt = player.art;
         int d = player.duration();
         home.nowProgress = d > 0 ? player.position() / (float) d : 0f;
-        home.invalidate();
+        home.refresh();
     }
 
     private void openMusic() {
         closeDrawer();
-        music.setVisibility(View.VISIBLE);
+        showOverlay(music);
         music.onShown();
     }
 
     private void closeMusic() {
-        music.setVisibility(View.GONE);
+        hideOverlay(music);
     }
 
     @Override
@@ -526,6 +571,92 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     @Override
     public void onPrev() {
         player.prev();
+    }
+
+    // ---------- transicoes ----------
+    private void showOverlay(View v) {
+        home.setActive(false);
+        v.animate().cancel();
+        if (light) {
+            v.setAlpha(1f);
+            v.setTranslationY(0f);
+            v.setVisibility(View.VISIBLE);
+            return;
+        }
+        v.setAlpha(0f);
+        v.setTranslationY(dp(36));
+        v.setVisibility(View.VISIBLE);
+        v.animate().alpha(1f).translationY(0f).setDuration(220).start();
+    }
+
+    private void hideOverlay(final View v) {
+        if (v.getVisibility() != View.VISIBLE) return;
+        v.animate().cancel();
+        if (light) {
+            v.setVisibility(View.GONE);
+            afterOverlay();
+            return;
+        }
+        v.animate().alpha(0f).translationY(dp(36)).setDuration(180).withEndAction(new Runnable() {
+            @Override
+            public void run() {
+                v.setVisibility(View.GONE);
+                v.setAlpha(1f);
+                v.setTranslationY(0f);
+                afterOverlay();
+            }
+        }).start();
+    }
+
+    private void afterOverlay() {
+        if (drawer.getVisibility() != View.VISIBLE && music.getVisibility() != View.VISIBLE) home.setActive(true);
+    }
+
+    @Override
+    public void onSport(boolean on) {
+        sportOn = on;
+        updateEngine();
+    }
+
+    private void updateEngine() {
+        boolean on = sportOn && soundOn && resumed;
+        if (on) {
+            engine.setVolume(VOLS[soundVol]);
+            engine.start();
+            if (Build.VERSION.SDK_INT < 31 || granted(BT_PERM)) {
+                obd.start();
+            } else {
+                home.sportInfo = "Permita o Bluetooth para usar o OBD2";
+                askPermissions();
+            }
+        } else {
+            engine.stop();
+            obd.stop();
+            if (sportOn && resumed) home.sportInfo = "Som esportivo desligado";
+        }
+        home.refresh();
+    }
+
+    private void askPlate() {
+        final EditText et = new EditText(this);
+        et.setText(prefs.getString("plate", ""));
+        et.setTextColor(Color.WHITE);
+        et.setSingleLine(true);
+        et.setFilters(new InputFilter[]{new InputFilter.AllCaps(), new InputFilter.LengthFilter(7)});
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Placa Mercosul (ex.: ABC1D23). Vazio remove.")
+                .setView(et)
+                .setPositiveButton("Salvar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        String v = et.getText().toString().trim();
+                        prefs.edit().putString("plate", v).apply();
+                        home.plate = v;
+                        home.refresh();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     // ---------- atalhos ----------
@@ -595,6 +726,11 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 "Gerenciar apps (limpeza)",
                 "Configura\u00e7\u00f5es do Android",
                 "Zerar viagem",
+                "Modo leve (sem anima\u00e7\u00f5es): " + (light ? "sim" : "n\u00e3o"),
+                "Som esportivo: " + (soundOn ? "sim" : "n\u00e3o"),
+                "Volume do motor: " + VOL_NAMES[soundVol],
+                "Parear adaptador OBD2 (Bluetooth)",
+                "Placa do carro (texto)",
                 "Sobre"};
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Ajustes")
@@ -648,7 +784,33 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     home.tripKm = 0;
                     home.maxSpeed = 0;
                     home.avgSpeed = 0;
-                    home.invalidate();
+                    home.refresh();
+                    break;
+                case 8:
+                    light = !light;
+                    prefs.edit().putBoolean("light", light).apply();
+                    home.setLight(light);
+        home.plate = prefs.getString("plate", "");
+                    toast(light ? "Modo leve ligado" : "Modo leve desligado");
+                    break;
+                case 9:
+                    soundOn = !soundOn;
+                    prefs.edit().putBoolean("sound", soundOn).apply();
+                    updateEngine();
+                    toast(soundOn ? "Som esportivo ligado" : "Som esportivo desligado");
+                    break;
+                case 10:
+                    soundVol = (soundVol + 1) % 3;
+                    prefs.edit().putInt("svol", soundVol).apply();
+                    engine.setVolume(VOLS[soundVol]);
+                    toast("Volume do motor: " + VOL_NAMES[soundVol]);
+                    break;
+                case 11:
+                    toast("Pareie o adaptador (senha 1234 ou 0000); o app o detecta sozinho");
+                    startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+                    break;
+                case 12:
+                    askPlate();
                     break;
                 default:
                     toast("Painel Palio - launcher leve para a central");
@@ -722,12 +884,12 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     private void openDrawer(String title) {
         closeMusic();
         drawerTitle.setText(pickSlot >= 0 ? title : title + "  (toque longo: informa\u00e7\u00f5es do app)");
-        drawer.setVisibility(View.VISIBLE);
+        showOverlay(drawer);
         loadAppsAsync();
     }
 
     private void closeDrawer() {
-        drawer.setVisibility(View.GONE);
+        hideOverlay(drawer);
         pickSlot = -1;
     }
 

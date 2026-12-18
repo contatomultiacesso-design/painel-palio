@@ -1,6 +1,5 @@
 package br.com.painel;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -14,14 +13,15 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
 
 import java.util.Locale;
+import java.util.Random;
 
-/** Tela inicial desenhada em um unico View (leve para centrais com pouca RAM). */
+/** Tela inicial desenhada em um unico View (leve para centrais com pouca RAM), com animacoes e modo esportivo. */
 class HomeView extends View {
 
     interface Listener {
@@ -33,6 +33,7 @@ class HomeView extends View {
         void onPlayPause();
         void onNext();
         void onPrev();
+        void onSport(boolean on);
     }
 
     static final int SLOTS = 5;
@@ -42,13 +43,12 @@ class HomeView extends View {
 
     Listener listener;
     String clock = "--:--", date = "", gpsText = "GPS desligado", carName = "";
-    boolean gpsOn, hasAlt;
-    int speed, maxSpeed, avgSpeed, ramFree, alt, heading = -1;
-    float tripKm;
     String nowTitle = "M\u00fasica", nowArtist = "";
-    boolean nowPlaying;
-    float nowProgress;
+    boolean gpsOn, hasAlt, nowPlaying, light, sport;
+    int speed, maxSpeed, avgSpeed, ramFree, alt, heading = -1;
+    float tripKm, nowProgress;
     Bitmap nowArt;
+    String plate = "", sportInfo = "Som simulado pelo GPS";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bg = new Paint();
@@ -58,18 +58,47 @@ class HomeView extends View {
     private final Typeface norm = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
     private final Handler handler = new Handler();
     private final RectF[] slotRect = new RectF[SLOTS + 1];
-    private final RectF gpsRect = new RectF();
-    private final RectF setRect = new RectF();
+    private final RectF gpsRect = new RectF(), setRect = new RectF(), sportRect = new RectF(), gaugeRect = new RectF();
     private final RectF miniRect = new RectF(), playRect = new RectF(), prevRect = new RectF(), nextRect = new RectF();
     private final String[] labels = new String[SLOTS];
     private final Drawable[] icons = new Drawable[SLOTS];
+    private final float[] dispG = new float[4];
+    private final float[] sx = new float[14], sy = new float[14], sl = new float[14];
+    private final Random rnd = new Random();
     private Bitmap car;
     private int theme;
     private int accent = Theme.ACCENT[0];
-    private float u = 1f, ox, oy, enter = 1f, downX, downY;
+    private float u = 1f, ox, oy, downX, downY;
     private boolean longFired;
     private Canvas cv;
-    private Shader glow, line;
+    private Shader glow, line, sportGlow;
+
+    // animacao
+    private float intro, sportT, dispSpeed, pressAmt, phase;
+    private int pressIdx = -1;
+    private boolean pressing, running, active = true, windowVisible = true;
+    private long lastTick;
+
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            running = false;
+            long now = SystemClock.uptimeMillis();
+            float dt = Math.min(0.1f, (now - lastTick) / 1000f);
+            lastTick = now;
+            boolean moving = step(dt);
+            boolean idle = !light && active && windowVisible;
+            if (!moving && idle && sportT <= 0f && getWidth() > 0) {
+                invalidate((int) X(40), (int) Y(16), (int) X(138), (int) Y(78));
+            } else {
+                invalidate();
+            }
+            if (moving || idle) {
+                running = true;
+                postDelayed(this, moving ? 20 : 50);
+            }
+        }
+    };
 
     private final Runnable longPress = new Runnable() {
         @Override
@@ -86,41 +115,138 @@ class HomeView extends View {
     HomeView(Context c) {
         super(c);
         for (int i = 0; i < slotRect.length; i++) slotRect[i] = new RectF();
+        for (int i = 0; i < sx.length; i++) {
+            sx[i] = rnd.nextFloat();
+            sy[i] = 0.15f + rnd.nextFloat() * 0.6f;
+            sl[i] = rnd.nextFloat();
+        }
         p.setFilterBitmap(true);
     }
 
-    // ---------- dados ----------
+    // ---------- controle ----------
+    void refresh() {
+        wake();
+    }
+
+    private void wake() {
+        if (!running) {
+            running = true;
+            lastTick = SystemClock.uptimeMillis();
+            post(ticker);
+        }
+    }
+
+    void setActive(boolean a) {
+        active = a;
+        if (a) wake();
+    }
+
+    void setLight(boolean l) {
+        light = l;
+        wake();
+    }
+
+    void setSport(boolean on) {
+        if (sport == on) return;
+        sport = on;
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        if (listener != null) listener.onSport(on);
+        wake();
+    }
+
     void setTheme(int t) {
         theme = Math.abs(t) % Theme.NAMES.length;
         accent = Theme.ACCENT[theme];
         buildShaders();
-        invalidate();
+        wake();
     }
 
     void setCar(Bitmap b, String name) {
         car = b;
         carName = name;
-        invalidate();
+        wake();
     }
 
     void setShortcut(int i, String label, Drawable icon) {
         labels[i] = label;
         icons[i] = icon;
-        invalidate();
+        wake();
     }
 
     void startEnter() {
-        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
-        a.setDuration(900);
-        a.setInterpolator(new DecelerateInterpolator());
-        a.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            @Override
-            public void onAnimationUpdate(ValueAnimator va) {
-                enter = (Float) va.getAnimatedValue();
-                invalidate();
+        intro = 0f;
+        wake();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int v) {
+        super.onWindowVisibilityChanged(v);
+        windowVisible = v == View.VISIBLE;
+        if (windowVisible) wake();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        removeCallbacks(ticker);
+        running = false;
+    }
+
+    private boolean step(float dt) {
+        float[] tg = {ramFree / 100f, hasAlt ? Math.min(1f, Math.max(0, alt) / 500f) : 0f,
+                heading >= 0 ? heading / 360f : 0f, Math.min(1f, avgSpeed / 120f)};
+        if (light) {
+            intro = 1f;
+            sportT = sport ? 1f : 0f;
+            dispSpeed = speed;
+            pressAmt = pressing ? 1f : 0f;
+            System.arraycopy(tg, 0, dispG, 0, 4);
+            return false;
+        }
+        boolean moving = false;
+        if (intro < 1f) {
+            intro = Math.min(1f, intro + dt / 1.2f);
+            moving = true;
+        }
+        float d = speed - dispSpeed;
+        if (Math.abs(d) > 0.4f) {
+            dispSpeed += d * Math.min(1f, dt * 7f);
+            moving = true;
+        } else {
+            dispSpeed = speed;
+        }
+        float target = sport ? 1f : 0f;
+        if (sportT != target) {
+            sportT = sport ? Math.min(1f, sportT + dt / 0.75f) : Math.max(0f, sportT - dt / 0.6f);
+            moving = true;
+        }
+        float pt = pressing ? 1f : 0f;
+        if (pressAmt != pt) {
+            float dd = pt - pressAmt;
+            pressAmt += Math.signum(dd) * Math.min(Math.abs(dd), dt * 10f);
+            moving = true;
+        }
+        for (int i = 0; i < 4; i++) {
+            float dd = tg[i] - dispG[i];
+            if (Math.abs(dd) > 0.004f) {
+                dispG[i] += dd * Math.min(1f, dt * 6f);
+                moving = true;
+            } else {
+                dispG[i] = tg[i];
             }
-        });
-        a.start();
+        }
+        phase += dt;
+        if (sportT > 0f) {
+            for (int i = 0; i < sx.length; i++) {
+                sx[i] -= (0.25f + dispSpeed / 70f) * dt;
+                if (sx[i] < -0.3f) {
+                    sx[i] = 1.05f;
+                    sy[i] = 0.15f + rnd.nextFloat() * 0.6f;
+                }
+            }
+            moving = true;
+        }
+        return moving;
     }
 
     // ---------- layout ----------
@@ -148,6 +274,31 @@ class HomeView extends View {
         int clear = accent & 0x00FFFFFF;
         glow = new RadialGradient(X(89), Y(52), 38 * u, clear | 0x66000000, clear, Shader.TileMode.CLAMP);
         line = new LinearGradient(X(55), 0, X(123), 0, new int[]{clear, accent, clear}, null, Shader.TileMode.CLAMP);
+        sportGlow = new RadialGradient(w / 2f, h * 0.5f, Math.max(w, h) * 0.7f, 0x00FF2D3D, 0x66FF2D3D, Shader.TileMode.CLAMP);
+    }
+
+    // ---------- easing ----------
+    private static float clamp01(float v) {
+        return v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
+    private static float outCubic(float x) {
+        float k = 1f - clamp01(x);
+        return 1f - k * k * k;
+    }
+
+    private static float outBack(float x) {
+        float k = clamp01(x) - 1f;
+        return 1f + 2.4f * k * k * k + 1.4f * k * k;
+    }
+
+    /** fracao restante (1 -> 0) da entrada de um bloco */
+    private float blk(float delay, float dur) {
+        return 1f - outCubic((intro - delay) / dur);
+    }
+
+    private float sportE() {
+        return sportT * sportT * (3f - 2f * sportT);
     }
 
     // ---------- desenho ----------
@@ -155,11 +306,29 @@ class HomeView extends View {
     protected void onDraw(Canvas c) {
         cv = c;
         c.drawRect(0, 0, getWidth(), getHeight(), bg);
-        drawCar();
-        drawPanels();
+        float se = sportE();
+        if (se > 0.01f) {
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(sportGlow);
+            p.setAlpha((int) (255 * se));
+            c.drawRect(0, 0, getWidth(), getHeight(), p);
+            p.setShader(null);
+            p.setAlpha(255);
+        }
+        drawCar(se);
+        drawPanels(se);
+        drawSport();
         drawTop();
         drawShortcuts();
         drawMini();
+        if (intro < 1f) {
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
+            p.setColor(0xFF0A1018);
+            p.setAlpha((int) (255 * (1f - clamp01(intro / 0.35f))));
+            c.drawRect(0, 0, getWidth(), getHeight(), p);
+            p.setAlpha(255);
+        }
     }
 
     private void txt(String s, float vx, float vy, float size, int color, Paint.Align al, Typeface tf) {
@@ -172,29 +341,95 @@ class HomeView extends View {
         cv.drawText(s, X(vx), Y(vy), p);
     }
 
-    private void drawCar() {
+    private void drawCar(float se) {
+        float ce = outCubic((intro - 0.05f) / 0.7f);
+        float bob = light ? 0f : (float) Math.sin(phase * 1.3f) * 0.45f * u;
+        float dim = 1f - 0.8f * se;
         p.setStyle(Paint.Style.FILL);
         p.setShader(glow);
+        int ga = light ? 255 : (int) (200 + 55 * Math.sin(phase * 0.9f));
+        p.setAlpha((int) (ga * (1f - 0.6f * se)));
         cv.drawCircle(X(89), Y(52), 38 * u, p);
         p.setShader(line);
+        p.setAlpha(255);
         cv.drawRect(X(55), Y(70.8f), X(123), Y(71.6f), p);
         p.setShader(null);
-        if (car != null) {
+        if (car != null && ce > 0f) {
             float wv = 76 * u;
             float hv = wv * car.getHeight() / car.getWidth();
-            float cx = X(89) + (1f - enter) * (-8 * u);
-            float bottom = Y(70.5f);
+            float cx = X(89) + (1f - ce) * (-10 * u);
+            float bottom = Y(70.5f) + bob;
             rf.set(cx - wv / 2, bottom - hv, cx + wv / 2, bottom);
+            cv.save();
+            if (se > 0f) {
+                float sc = 1f - 0.12f * se;
+                cv.scale(sc, sc, cx, bottom - hv / 2);
+            }
             p.setColor(Color.WHITE);
-            p.setAlpha((int) (255 * enter));
+            p.setAlpha((int) (255 * ce * dim));
             cv.drawBitmap(car, null, rf, p);
             p.setAlpha(255);
+            cv.restore();
         }
-        txt(carName, 89, 74.3f, 2.4f, MUTED, Paint.Align.CENTER, norm);
+        if (se < 0.3f) {
+            if (plate.length() > 0) {
+                drawPlate(81f, 71.6f, 16f);
+                txt(carName, 79f, 75.4f, 2.2f, MUTED, Paint.Align.RIGHT, norm);
+            } else {
+                txt(carName, 89, 74.5f, 2.4f, MUTED, Paint.Align.CENTER, norm);
+            }
+        }
     }
 
-    private void drawPanels() {
+    private void drawPlate(float x, float y, float w) {
+        float h = w / 3.08f;
+        rf.set(X(x), Y(y), X(x + w), Y(y + h));
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        p.setColor(0xFFF2F2F2);
+        cv.drawRoundRect(rf, 0.5f * u, 0.5f * u, p);
+        cv.save();
+        cv.clipRect(rf.left, rf.top, rf.right, rf.top + h * 0.26f * u);
+        p.setColor(0xFF1A3A8F);
+        cv.drawRoundRect(rf, 0.5f * u, 0.5f * u, p);
+        cv.restore();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.15f * u);
+        p.setColor(0xFF555B66);
+        cv.drawRoundRect(rf, 0.5f * u, 0.5f * u, p);
+        txt("BRASIL", x + w / 2, y + h * 0.2f, h * 0.2f, Color.WHITE, Paint.Align.CENTER, bold);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF1E9B3C);
+        rf.set(X(x + w - h * 0.36f), Y(y + h * 0.05f), X(x + w - h * 0.08f), Y(y + h * 0.2f));
+        cv.drawRect(rf, p);
+        p.setColor(0xFFF5D100);
+        path.reset();
+        path.moveTo(rf.centerX(), rf.top + 0.12f * rf.height());
+        path.lineTo(rf.right - 0.14f * rf.width(), rf.centerY());
+        path.lineTo(rf.centerX(), rf.bottom - 0.12f * rf.height());
+        path.lineTo(rf.left + 0.14f * rf.width(), rf.centerY());
+        path.close();
+        cv.drawPath(path, p);
+        p.setColor(Color.WHITE);
+        cv.drawCircle(X(x + h * 0.2f), Y(y + h * 0.125f), h * 0.07f * u, p);
+        float sz = h * 0.62f;
+        p.setTypeface(bold);
+        p.setTextSize(sz * u);
+        while (sz > 1f && p.measureText(plate) > w * 0.88f * u) {
+            sz -= 0.1f;
+            p.setTextSize(sz * u);
+        }
+        txt(plate, x + w / 2, y + h * 0.9f, sz, 0xFF1A1A1A, Paint.Align.CENTER, bold);
+    }
+
+    private void drawPanels(float se) {
+        if (se >= 0.99f) return;
+        float dxl = -blk(0.12f, 0.55f) * 45 * u - se * 50 * u;
+        float dxr = blk(0.12f, 0.55f) * 45 * u + se * 50 * u;
+
         // velocidade (esquerda)
+        cv.save();
+        cv.translate(dxl, 0);
         path.reset();
         path.moveTo(X(3), Y(26));
         path.lineTo(X(52), Y(26));
@@ -208,24 +443,37 @@ class HomeView extends View {
         p.setColor(accent);
         cv.drawRect(X(3), Y(26), X(3.8f), Y(68), p);
         txt("VELOCIDADE", 8, 33, 2.1f, MUTED, Paint.Align.LEFT, norm);
-        String s = String.valueOf(speed);
+        String s = String.valueOf(Math.round(dispSpeed));
         txt(s, 8, 53, 22, Color.WHITE, Paint.Align.LEFT, bold);
         float wv = p.measureText(s) / u;
         txt("km/h", 8 + wv + 2, 53, 4.5f, MUTED, Paint.Align.LEFT, norm);
-        int filled = Math.min(24, Math.round(speed / 180f * 24));
+        int filled = Math.min(24, Math.round(dispSpeed / 180f * 24));
         for (int i = 0; i < 24; i++) {
             p.setColor(i < filled ? accent : TRACK);
-            rf.set(X(8 + i * 1.75f), Y(60), X(8 + i * 1.75f + 1.35f), Y(62.5f));
+            rf.set(X(8 + i * 1.75f), Y(59), X(8 + i * 1.75f + 1.35f), Y(61.2f));
             cv.drawRoundRect(rf, 0.3f * u, 0.3f * u, p);
         }
+        sportRect.set(X(8), Y(63.4f), X(29), Y(67.6f));
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF2A1218);
+        cv.drawRoundRect(sportRect, 1.2f * u, 1.2f * u, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.25f * u);
+        p.setColor(0xFFFF2D3D);
+        cv.drawRoundRect(sportRect, 1.2f * u, 1.2f * u, p);
+        txt("ESPORTIVO", 18.5f, 66.4f, 2.3f, 0xFFFF6A75, Paint.Align.CENTER, bold);
+        cv.restore();
 
         // viagem (direita)
+        cv.save();
+        cv.translate(dxr, 0);
         path.reset();
         path.moveTo(X(131), Y(26));
         path.lineTo(X(175), Y(26));
         path.lineTo(X(175), Y(68));
         path.lineTo(X(126), Y(68));
         path.close();
+        p.setStyle(Paint.Style.FILL);
         p.setColor(0x14FFFFFF);
         cv.drawPath(path, p);
         p.setColor(accent);
@@ -234,6 +482,7 @@ class HomeView extends View {
         valueUnit(String.format(Locale.US, "%.1f", tripKm).replace('.', ','), "km", 170, 44);
         txt("VELOCIDADE M\u00c1XIMA", 170, 53, 2.1f, MUTED, Paint.Align.RIGHT, norm);
         valueUnit(String.valueOf(maxSpeed), "km/h", 170, 63);
+        cv.restore();
     }
 
     private void valueUnit(String value, String unit, float rightX, float baseY) {
@@ -242,12 +491,87 @@ class HomeView extends View {
         txt(value, rightX - uw - 1.5f, baseY, 9.5f, Color.WHITE, Paint.Align.RIGHT, bold);
     }
 
+    private int hotColor() {
+        return mix(0xFFFF2D3D, accent, clamp01(dispSpeed / 150f));
+    }
+
+    private void drawSport() {
+        float t = sportT;
+        if (t <= 0.001f) return;
+        float s = outBack(t);
+        float cx = 89f, cy = 48f, R = 26f * s;
+        int hot = hotColor();
+        // linhas de velocidade
+        if (!light) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(0.3f * u);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setShader(null);
+            for (int i = 0; i < sx.length; i++) {
+                float a = (0.08f + clamp01(dispSpeed / 100f) * 0.5f) * t * (0.4f + 0.6f * sl[i]);
+                p.setColor(hot);
+                p.setAlpha((int) (255 * a));
+                float x = sx[i] * getWidth(), y = sy[i] * getHeight();
+                float len = (0.05f + sl[i] * 0.12f) * (1f + dispSpeed / 40f) * getWidth();
+                cv.drawLine(x, y, x + len, y, p);
+            }
+            p.setAlpha(255);
+        }
+        // brilho
+        p.setStyle(Paint.Style.FILL);
+        for (int k = 3; k >= 1; k--) {
+            p.setColor(hot);
+            p.setAlpha((int) (20 * t * (4 - k)));
+            cv.drawCircle(X(cx), Y(cy), (R + k * 3f * s) * u, p);
+        }
+        p.setAlpha(255);
+        // trilho e progresso
+        float frac = clamp01(dispSpeed / 180f);
+        rf.set(X(cx - R + 0.9f), Y(cy - R + 0.9f), X(cx + R - 0.9f), Y(cy + R - 0.9f));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.7f * u);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(TRACK);
+        cv.drawArc(rf, 135, 270, false, p);
+        if (frac > 0.005f) {
+            p.setColor(hot);
+            cv.drawArc(rf, 135, 270 * frac, false, p);
+        }
+        // marcas e numeros
+        for (int i = 0; i <= 36; i++) {
+            boolean major = i % 4 == 0;
+            double a = Math.toRadians(135 + i * 7.5);
+            float c = (float) Math.cos(a), sn = (float) Math.sin(a);
+            float r1 = R - 3.4f, r2 = R - (major ? 6.4f : 5f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(0.35f * u);
+            p.setStrokeCap(Paint.Cap.BUTT);
+            p.setColor(i * 5 <= dispSpeed ? hot : 0xFF2A3A55);
+            cv.drawLine(X(cx + c * r1), Y(cy + sn * r1), X(cx + c * r2), Y(cy + sn * r2), p);
+            if (major) {
+                txt(String.valueOf(i * 5), cx + c * (R - 10f), cy + sn * (R - 10f) + 0.7f, 2f, MUTED, Paint.Align.CENTER, norm);
+            }
+        }
+        // centro
+        txt("MODO ESPORTIVO", cx, cy - 13f * s, 2.3f, hot, Paint.Align.CENTER, bold);
+        txt(String.valueOf(Math.round(dispSpeed)), cx, cy + 6f * s, 20f * s, Color.WHITE, Paint.Align.CENTER, bold);
+        txt("km/h", cx, cy + 12f * s, 3.4f * s, MUTED, Paint.Align.CENTER, norm);
+        String st = "M\u00c1X " + maxSpeed + "    VIAGEM " + String.format(Locale.US, "%.1f", tripKm).replace('.', ',') + " km";
+        txt(st, cx, cy + 19.5f * s, 2.3f * s, MUTED, Paint.Align.CENTER, norm);
+        txt(sportInfo, cx, cy + 23.2f * s, 2.0f * s, hot, Paint.Align.CENTER, norm);
+        txt("toque para sair", cx, cy + 26.4f * s, 1.6f * s, 0xFF4F5F76, Paint.Align.CENTER, norm);
+        gaugeRect.set(X(cx - R), Y(cy - R), X(cx + R), Y(cy + R));
+    }
+
     private void drawTop() {
-        gauge(36, 9, 5, ramFree / 100f, ramFree + "%", "RAM LIVRE");
-        gauge(49, 9, 5, hasAlt ? Math.min(1f, Math.max(0, alt) / 500f) : 0f, hasAlt ? String.valueOf(alt) : "-", "ALTITUDE");
+        float dy = -blk(0f, 0.5f) * 14 * u;
+        cv.save();
+        cv.translate(0, dy);
+        gauge(36, 9, 5, dispG[0], ramFree + "%", "RAM LIVRE");
+        gauge(49, 9, 5, dispG[1], hasAlt ? String.valueOf(alt) : "-", "ALTITUDE");
         boolean hd = heading >= 0;
-        gauge(129, 9, 5, hd ? heading / 360f : 0f, hd ? CARD[Math.round(heading / 45f) % 8] : "-", "RUMO");
-        gauge(142, 9, 5, Math.min(1f, avgSpeed / 120f), avgSpeed > 0 ? String.valueOf(avgSpeed) : "-", "M\u00c9DIA");
+        gauge(129, 9, 5, dispG[2], hd ? CARD[Math.round(heading / 45f) % 8] : "-", "RUMO");
+        gauge(142, 9, 5, dispG[3], avgSpeed > 0 ? String.valueOf(avgSpeed) : "-", "M\u00c9DIA");
 
         txt(clock, 89, 12.5f, 10.5f, Color.WHITE, Paint.Align.CENTER, bold);
         txt(date, 89, 18.5f, 2.8f, MUTED, Paint.Align.CENTER, norm);
@@ -258,6 +582,7 @@ class HomeView extends View {
 
         setRect.set(X(152), Y(3), X(175), Y(12));
         button(152, 3, 175, 12, "Ajustes", false);
+        cv.restore();
     }
 
     private void button(float l, float t, float r, float b, String label, boolean filled) {
@@ -292,12 +617,22 @@ class HomeView extends View {
     }
 
     private void drawShortcuts() {
+        float dy = blk(0.3f, 0.5f) * 14 * u;
         float bw = 27, gap = 1.5f, skew = 3, y1 = 77, y2 = 87;
         float startX = (178 - (6 * bw + 5 * gap)) / 2f;
         int soft = mix(accent, 0xFF0B1220, 0.38f);
+        cv.save();
+        cv.translate(0, dy);
         for (int i = 0; i <= SLOTS; i++) {
             float x = startX + i * (bw + gap);
+            float cy = (y1 + y2) / 2f;
             slotRect[i].set(X(x), Y(y1), X(x + bw), Y(y2));
+            float press = i == pressIdx ? pressAmt : 0f;
+            cv.save();
+            if (press > 0f) {
+                float sc = 1f - 0.05f * press;
+                cv.scale(sc, sc, X(x + bw / 2), Y(cy));
+            }
             path.reset();
             path.moveTo(X(x + skew), Y(y1));
             path.lineTo(X(x + bw), Y(y1));
@@ -306,38 +641,49 @@ class HomeView extends View {
             path.close();
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
-            p.setColor(i == SLOTS ? accent : soft);
+            int col = i == SLOTS ? accent : soft;
+            if (press > 0f) col = mix(0xFFFFFFFF, col, 0.2f * press);
+            p.setColor(col);
             cv.drawPath(path, p);
-            float cy = (y1 + y2) / 2f;
             if (i == SLOTS) {
                 p.setColor(Color.WHITE);
                 float[] d = {-1.7f, 1.7f};
                 for (float dx : d) {
-                    for (float dy : d) {
-                        rf.set(X(x + bw / 2 + dx - 1.2f), Y(cy + dy - 1.2f), X(x + bw / 2 + dx + 1.2f), Y(cy + dy + 1.2f));
+                    for (float dd : d) {
+                        rf.set(X(x + bw / 2 + dx - 1.2f), Y(cy + dd - 1.2f), X(x + bw / 2 + dx + 1.2f), Y(cy + dd + 1.2f));
                         cv.drawRoundRect(rf, 0.5f * u, 0.5f * u, p);
                     }
                 }
-                continue;
-            }
-            String label = labels[i] != null ? labels[i] : "+ Atalho";
-            boolean ic = icons[i] != null;
-            if (ic) {
-                icons[i].setBounds((int) X(x + 5), (int) Y(cy - 3.2f), (int) X(x + 11.4f), (int) Y(cy + 3.2f));
-                icons[i].draw(cv);
-            }
-            float size = 3.3f;
-            p.setTypeface(bold);
-            p.setTextSize(size * u);
-            float max = (bw - (ic ? 15 : 8)) * u;
-            while (size > 1.8f && p.measureText(label) > max) {
-                size -= 0.2f;
+            } else {
+                String label = labels[i] != null ? labels[i] : "+ Atalho";
+                boolean ic = icons[i] != null;
+                if (ic) {
+                    icons[i].setBounds((int) X(x + 5), (int) Y(cy - 3.2f), (int) X(x + 11.4f), (int) Y(cy + 3.2f));
+                    icons[i].draw(cv);
+                }
+                float size = 3.3f;
+                p.setTypeface(bold);
                 p.setTextSize(size * u);
+                float max = (bw - (ic ? 15 : 8)) * u;
+                while (size > 1.8f && p.measureText(label) > max) {
+                    size -= 0.2f;
+                    p.setTextSize(size * u);
+                }
+                txt(label, x + bw / 2f + (ic ? 3.5f : 0), cy + 1.1f, size, Color.WHITE, Paint.Align.CENTER, bold);
             }
-            txt(label, x + bw / 2f + (ic ? 3.5f : 0), cy + 1.1f, size, Color.WHITE, Paint.Align.CENTER, bold);
+            cv.restore();
         }
+        cv.restore();
     }
 
+    private static int mix(int a, int b, float t) {
+        int r = (int) (Color.red(a) * t + Color.red(b) * (1 - t));
+        int g = (int) (Color.green(a) * t + Color.green(b) * (1 - t));
+        int bl = (int) (Color.blue(a) * t + Color.blue(b) * (1 - t));
+        return Color.rgb(r, g, bl);
+    }
+
+    // ---------- mini player ----------
     private String fit(String s, float size, Typeface tf, float maxV) {
         if (s == null) return "";
         p.setTypeface(tf);
@@ -387,19 +733,25 @@ class HomeView extends View {
     }
 
     private void drawMini() {
+        float dy = blk(0.4f, 0.5f) * 14 * u;
         float x1 = 4.25f, x2 = 173.75f, y1 = 89.5f, y2 = 98.5f;
         miniRect.set(X(x1), Y(y1), X(x2), Y(y2));
+        cv.save();
+        cv.translate(0, dy);
         p.setStyle(Paint.Style.FILL);
         p.setShader(null);
         p.setColor(0x14FFFFFF);
-        cv.drawRoundRect(miniRect, 1.6f * u, 1.6f * u, p);
-        // progresso
+        rf.set(X(x1), Y(y1), X(x2), Y(y2));
+        cv.drawRoundRect(rf, 1.6f * u, 1.6f * u, p);
+        rf.set(X(x1 + 2), Y(y1 + 0.3f), X(x2 - 2), Y(y1 + 0.8f));
         p.setColor(TRACK);
-        cv.drawRect(X(x1 + 2), Y(y1 + 0.4f), X(x2 - 2), Y(y1 + 0.9f), p);
+        cv.drawRect(rf, p);
+        rf.set(X(x1 + 2), Y(y1 + 0.3f), X(x1 + 2) + (X(x2 - 2) - X(x1 + 2)) * clamp01(nowProgress), Y(y1 + 0.8f));
         p.setColor(accent);
-        cv.drawRect(X(x1 + 2), Y(y1 + 0.4f), X(x1 + 2 + (x2 - x1 - 4) * Math.min(1f, nowProgress)), Y(y1 + 0.9f), p);
-        // capa
-        rf.set(X(6.5f), Y(91.2f), X(6.5f) + 5.8f * u, Y(91.2f) + 5.8f * u);
+        cv.drawRect(rf, p);
+        float as = 6f * u;
+        float ax = X(6.5f), ay = Y(91.4f);
+        rf.set(ax, ay, ax + as, ay + as);
         if (nowArt != null) {
             p.setColor(Color.WHITE);
             cv.drawBitmap(nowArt, null, rf, p);
@@ -409,27 +761,24 @@ class HomeView extends View {
             p.setColor(accent);
             cv.drawCircle(rf.centerX(), rf.centerY(), 1.3f * u, p);
         }
-        txt(fit(nowTitle, 3.0f, bold, 118), 14, 94.6f, 3.0f, Color.WHITE, Paint.Align.LEFT, bold);
-        txt(fit(nowArtist, 2.2f, norm, 118), 14, 97.4f, 2.2f, MUTED, Paint.Align.LEFT, norm);
-        float cy = 94.4f;
-        prevRect.set(X(143.5f), Y(cy - 4.4f), X(152.5f), Y(cy + 4.4f));
-        playRect.set(X(153.5f), Y(cy - 4.4f), X(163.5f), Y(cy + 4.4f));
-        nextRect.set(X(164.5f), Y(cy - 4.4f), X(173.5f), Y(cy + 4.4f));
-        p.setColor(0xFF142033);
-        cv.drawCircle(X(148), Y(cy), 2.9f * u, p);
-        cv.drawCircle(X(169), Y(cy), 2.9f * u, p);
-        p.setColor(accent);
-        cv.drawCircle(X(158.5f), Y(cy), 3.5f * u, p);
-        glyph(0, 148, cy, 2.9f);
-        glyph(nowPlaying ? 3 : 2, 158.5f, cy, 3.5f);
-        glyph(1, 169, cy, 2.9f);
-    }
-
-    private static int mix(int a, int b, float t) {
-        int r = (int) (Color.red(a) * t + Color.red(b) * (1 - t));
-        int g = (int) (Color.green(a) * t + Color.green(b) * (1 - t));
-        int bl = (int) (Color.blue(a) * t + Color.blue(b) * (1 - t));
-        return Color.rgb(r, g, bl);
+        txt(fit(nowTitle, 3.1f, bold, 118), 15, 94.7f, 3.1f, Color.WHITE, Paint.Align.LEFT, bold);
+        txt(fit(nowArtist, 2.3f, norm, 118), 15, 97.3f, 2.3f, MUTED, Paint.Align.LEFT, norm);
+        float cy = 94.2f;
+        float[] cxs = {148f, 157.5f, 167f};
+        float[] rs = {3.0f, 3.9f, 3.0f};
+        for (int i = 0; i < 3; i++) {
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
+            p.setColor(i == 1 ? accent : 0xFF142033);
+            cv.drawCircle(X(cxs[i]), Y(cy), rs[i] * u, p);
+        }
+        glyph(0, cxs[0], cy, rs[0]);
+        glyph(nowPlaying ? 3 : 2, cxs[1], cy, rs[1]);
+        glyph(1, cxs[2], cy, rs[2]);
+        cv.restore();
+        prevRect.set(X(cxs[0] - 4.2f), Y(y1), X(cxs[0] + 4.2f), Y(y2));
+        playRect.set(X(cxs[1] - 4.6f), Y(y1), X(cxs[1] + 4.6f), Y(y2));
+        nextRect.set(X(cxs[2] - 4.2f), Y(y1), X(cxs[2] + 4.2f), Y(y2));
     }
 
     // ---------- toque ----------
@@ -448,19 +797,28 @@ class HomeView extends View {
                 downY = e.getY();
                 longFired = false;
                 int i = hitSlot(downX, downY);
+                pressIdx = i;
+                pressing = i >= 0;
+                wake();
                 if (i >= 0 && i < SLOTS) handler.postDelayed(longPress, 650);
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (Math.abs(e.getX() - downX) > 24 || Math.abs(e.getY() - downY) > 24) {
                     handler.removeCallbacks(longPress);
+                    pressing = false;
+                    wake();
                 }
                 return true;
             case MotionEvent.ACTION_UP:
                 handler.removeCallbacks(longPress);
+                pressing = false;
+                wake();
                 if (!longFired) click(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(longPress);
+                pressing = false;
+                wake();
                 return true;
             default:
                 return super.onTouchEvent(e);
@@ -468,6 +826,14 @@ class HomeView extends View {
     }
 
     private void click(float x, float y) {
+        if (sport && sportT > 0.5f && gaugeRect.contains(x, y)) {
+            setSport(false);
+            return;
+        }
+        if (!sport && sportT < 0.5f && sportRect.contains(x, y)) {
+            setSport(true);
+            return;
+        }
         if (listener == null) return;
         int i = hitSlot(x, y);
         if (i >= 0 && i < SLOTS) listener.onShortcut(i, false);
