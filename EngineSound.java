@@ -9,9 +9,8 @@ import android.os.SystemClock;
 import java.util.Random;
 
 /**
- * Som de motor esportivo sintetizado em tempo real.
- * Fonte da rotacao: OBD2 (real) quando disponivel; senao, simulada a partir da velocidade do GPS
- * com uma caixa de marchas virtual.
+ * Motor virtual: calcula rotacao e marcha e, se nao estiver mudo, sintetiza o som esportivo em tempo real.
+ * Fonte da rotacao: OBD2 (real) quando disponivel; senao, simulada a partir da velocidade do GPS.
  */
 final class EngineSound {
     private static final int RATE = 22050;
@@ -23,13 +22,13 @@ final class EngineSound {
 
     private final float[] sin = new float[2048];
     private final Random rnd = new Random();
-    private volatile boolean running, fadeOut;
+    private volatile boolean running, fadeOut, muted;
     private volatile float volume = 0.5f;
     private volatile float gpsKmh;
     private volatile float obdRpm, obdThrottle;
     private volatile long obdAt;
-    private Thread thread;
     volatile boolean usingObd;
+    volatile int rpmNow = 0, gearNow = 0;
 
     EngineSound() {
         for (int i = 0; i < sin.length; i++) sin[i] = (float) Math.sin(2 * Math.PI * i / sin.length);
@@ -37,6 +36,10 @@ final class EngineSound {
 
     void setVolume(float v) {
         volume = v;
+    }
+
+    void setMuted(boolean m) {
+        muted = m;
     }
 
     void setGpsSpeed(float kmh) {
@@ -56,13 +59,12 @@ final class EngineSound {
         }
         running = true;
         fadeOut = false;
-        thread = new Thread(new Runnable() {
+        new Thread(new Runnable() {
             @Override
             public void run() {
                 loop();
             }
-        }, "engine-sound");
-        thread.start();
+        }, "engine-sound").start();
     }
 
     synchronized void stop() {
@@ -77,38 +79,67 @@ final class EngineSound {
         return v < a ? a : (v > b ? b : v);
     }
 
+    private AudioTrack newTrack() {
+        try {
+            int min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            AudioTrack at = new AudioTrack(AudioManager.STREAM_MUSIC, RATE, AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min, BLOCK * 8), AudioTrack.MODE_STREAM);
+            at.play();
+            return at;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static int estimateGear(float rpm, float kmh) {
+        if (kmh < 3f) return 0;
+        float ratio = rpm / kmh;
+        int best = 1;
+        float bd = 1e9f;
+        for (int g = 0; g < K.length; g++) {
+            float d = Math.abs(ratio - K[g]);
+            if (d < bd) {
+                bd = d;
+                best = g + 1;
+            }
+        }
+        return best;
+    }
+
     private void loop() {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         } catch (Exception ignored) {
         }
-        int min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        AudioTrack at;
-        try {
-            at = new AudioTrack(AudioManager.STREAM_MUSIC, RATE, AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min, BLOCK * 8), AudioTrack.MODE_STREAM);
-            at.play();
-        } catch (Exception e) {
-            running = false;
-            return;
-        }
+        AudioTrack at = null;
         short[] chunk = new short[BLOCK];
         final float dt = BLOCK / (float) RATE;
         float phase = 0f, phase2 = 0f, rpm = IDLE, vSm = 0f, vPrev = 0f, accSm = 0f, thrSm = 0f, lastThr = 0f;
         float noiseLp = 0f, popEnv = 0f, shiftDip = 0f, gain = 0f;
         int gear = 1;
         while (running) {
+            if (!muted && at == null) at = newTrack();
+            if (muted && at != null) {
+                try {
+                    at.stop();
+                    at.release();
+                } catch (Exception ignored) {
+                }
+                at = null;
+                gain = 0f;
+            }
             float targetRpm, throttle;
             boolean fresh = SystemClock.uptimeMillis() - obdAt < 1500;
             usingObd = fresh;
+            vSm += (gpsKmh - vSm) * Math.min(1f, dt * 3f);
+            float acc = (vSm - vPrev) / dt;
+            vPrev = vSm;
+            accSm += (acc - accSm) * Math.min(1f, dt * 4f);
             if (fresh) {
                 targetRpm = Math.max(IDLE * 0.8f, obdRpm);
                 throttle = clamp(obdThrottle / 100f, 0f, 1f);
+                gearNow = estimateGear(obdRpm, vSm);
             } else {
-                vSm += (gpsKmh - vSm) * Math.min(1f, dt * 3f);
-                float acc = (vSm - vPrev) / dt;
-                vPrev = vSm;
-                accSm += (acc - accSm) * Math.min(1f, dt * 4f);
                 float rr = Math.max(IDLE, vSm * K[gear - 1]);
                 if (rr > 5800f && gear < 5) {
                     gear++;
@@ -119,12 +150,25 @@ final class EngineSound {
                 }
                 targetRpm = Math.max(IDLE, vSm * K[gear - 1]);
                 throttle = vSm < 1f ? 0.05f : clamp(0.22f + accSm / 9f, 0.05f, 1f);
+                gearNow = vSm < 2f ? 0 : gear;
             }
             float d = targetRpm - rpm;
             rpm += clamp(d, -3500f * dt, 6000f * dt);
             shiftDip = Math.max(0f, shiftDip - dt * 4f);
             float rpmEff = rpm * (1f - 0.12f * shiftDip);
+            rpmNow = (int) rpmEff;
             thrSm += (throttle - thrSm) * Math.min(1f, dt * 10f);
+
+            if (at == null) {
+                if (fadeOut) break;
+                try {
+                    Thread.sleep(23);
+                } catch (InterruptedException e) {
+                    break;
+                }
+                continue;
+            }
+
             float dThr = thrSm - lastThr;
             lastThr = thrSm;
             if (dThr < -0.02f && rpm > 2800f && rnd.nextFloat() < 0.5f) popEnv = 1f;
@@ -162,10 +206,14 @@ final class EngineSound {
             if (fadeOut && gain < 0.01f) break;
         }
         running = false;
-        try {
-            at.stop();
-            at.release();
-        } catch (Exception ignored) {
+        rpmNow = 0;
+        gearNow = 0;
+        if (at != null) {
+            try {
+                at.stop();
+                at.release();
+            } catch (Exception ignored) {
+            }
         }
     }
 }

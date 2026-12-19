@@ -81,12 +81,12 @@ final class ObdClient {
         while (running) {
             BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
             if (ad == null) {
-                l.onStatus("Sem Bluetooth - som simulado pelo GPS");
+                l.onStatus("Sem Bluetooth - RPM simulado pelo GPS");
                 pause(10000);
                 continue;
             }
             if (!ad.isEnabled()) {
-                l.onStatus("Bluetooth desligado - som simulado pelo GPS");
+                l.onStatus("Bluetooth desligado - RPM simulado pelo GPS");
                 pause(8000);
                 continue;
             }
@@ -103,12 +103,12 @@ final class ObdClient {
                     }
                 }
             } catch (SecurityException e) {
-                l.onStatus("Permita o Bluetooth - som simulado pelo GPS");
+                l.onStatus("Permita o Bluetooth - RPM simulado pelo GPS");
                 pause(10000);
                 continue;
             }
             if (dev == null) {
-                l.onStatus("OBD2 n\u00e3o encontrado - som simulado pelo GPS");
+                l.onStatus("OBD2 n\u00e3o encontrado - RPM simulado pelo GPS");
                 pause(8000);
                 continue;
             }
@@ -118,7 +118,7 @@ final class ObdClient {
                 init();
                 poll();
             } catch (Exception e) {
-                if (running) l.onStatus("OBD2 sem resposta - som simulado pelo GPS");
+                if (running) l.onStatus("OBD2 sem resposta - RPM simulado pelo GPS");
             } finally {
                 close();
             }

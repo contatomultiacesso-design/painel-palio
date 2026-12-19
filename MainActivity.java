@@ -55,7 +55,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-public class MainActivity extends Activity implements HomeView.Listener, LocationListener, MusicScreen.Host {
+public class MainActivity extends Activity implements HomeView.Listener, LocationListener, MusicScreen.Host, GarageScreen.Host {
 
     private static final int REQ_PERM = 10;
     private static final int REQ_IMG = 20;
@@ -89,7 +89,17 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     private boolean light, sportOn, soundOn = true, resumed;
     private int soundVol = 1;
     private EngineSound engine;
+    private Garage garage;
+    private GarageScreen garageScreen;
     private ObdClient obd;
+    private final Runnable sportTick = new Runnable() {
+        @Override
+        public void run() {
+            home.rpm = engine.rpmNow;
+            home.gear = engine.gearNow;
+            handler.postDelayed(this, 80);
+        }
+    };
     private static final float[] VOLS = {0.25f, 0.5f, 0.8f};
     private static final String[] VOL_NAMES = {"Baixo", "M\u00e9dio", "Alto"};
     private static final String BT_PERM = "android.permission.BLUETOOTH_CONNECT";
@@ -172,6 +182,18 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         music.setAccent(Theme.ACCENT[theme]);
         root.addView(music, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        garage = new Garage(this);
+        File oldCar = new File(getFilesDir(), "car.png");
+        if (oldCar.exists() && garage.cars().isEmpty()) {
+            String gid = garage.add("Meu carro");
+            oldCar.renameTo(garage.file(gid));
+            prefs.edit().putString("car", gid).apply();
+        }
+        garageScreen = new GarageScreen(this, garage, this);
+        garageScreen.setVisibility(View.GONE);
+        garageScreen.setAccent(Theme.ACCENT[theme]);
+        root.addView(garageScreen, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
         player.addListener(playerListener);
@@ -250,11 +272,13 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         super.onNewIntent(intent);
         closeDrawer();
         closeMusic();
+        closeGarage();
     }
 
     @Override
     public void onBackPressed() {
-        if (music.getVisibility() == View.VISIBLE) closeMusic();
+        if (garageScreen.getVisibility() == View.VISIBLE) closeGarage();
+        else if (music.getVisibility() == View.VISIBLE) closeMusic();
         else if (drawer.getVisibility() == View.VISIBLE) closeDrawer();
         // como e a tela inicial, o botao voltar nao fecha o painel
     }
@@ -331,24 +355,34 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     // ---------- carro, relogio, memoria ----------
     private void loadCar() {
         Bitmap bmp = null;
-        String name = "Palio Attractive 2013";
-        File f = new File(getFilesDir(), "car.png");
-        if (f.exists()) {
-            bmp = BitmapFactory.decodeFile(f.getPath());
-            name = prefs.getString("carName", "Meu carro");
+        String name = Garage.BUILTIN_NAME;
+        String id = prefs.getString("car", Garage.BUILTIN);
+        if (!Garage.BUILTIN.equals(id)) {
+            File f = garage.file(id);
+            if (f.exists()) {
+                bmp = BitmapFactory.decodeFile(f.getPath());
+                name = garage.nameOf(id);
+            }
         }
         if (bmp == null) {
-            int id = getResources().getIdentifier("car_palio", "drawable", getPackageName());
-            if (id != 0) {
+            int rid = getResources().getIdentifier("car_palio", "drawable", getPackageName());
+            if (rid != 0) {
                 BitmapFactory.Options o = new BitmapFactory.Options();
                 o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                bmp = BitmapFactory.decodeResource(getResources(), id, o);
+                bmp = BitmapFactory.decodeResource(getResources(), rid, o);
             }
         }
         home.setCar(bmp, name);
     }
 
-    private void saveCar(Uri u) {
+    private boolean hasTransparency(Bitmap b) {
+        if (!b.hasAlpha()) return false;
+        int w = b.getWidth(), h = b.getHeight();
+        return Color.alpha(b.getPixel(1, 1)) < 200 && Color.alpha(b.getPixel(w - 2, 1)) < 200
+                && Color.alpha(b.getPixel(1, h - 2)) < 200;
+    }
+
+    private void importCar(Uri u) {
         try {
             InputStream in = getContentResolver().openInputStream(u);
             BitmapFactory.Options o = new BitmapFactory.Options();
@@ -362,20 +396,128 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
             in = getContentResolver().openInputStream(u);
             Bitmap b = BitmapFactory.decodeStream(in, null, o2);
             in.close();
-            FileOutputStream fo = new FileOutputStream(new File(getFilesDir(), "car.png"));
+            String id = garage.add("Meu carro");
+            FileOutputStream fo = new FileOutputStream(garage.file(id));
             b.compress(Bitmap.CompressFormat.PNG, 100, fo);
             fo.close();
-            prefs.edit().putString("carName", "Meu carro").apply();
+            if (!hasTransparency(b)) toast("Dica: use PNG sem fundo para o carro ficar melhor na tela");
+            prefs.edit().putString("car", id).apply();
             loadCar();
+            garageScreen.refresh();
+            askCarName(id, "Meu carro");
         } catch (Exception e) {
             toast("N\u00e3o foi poss\u00edvel usar essa imagem");
         }
     }
 
+    private void askCarName(final String id, String current) {
+        final EditText et = new EditText(this);
+        et.setText(current);
+        et.setTextColor(Color.WHITE);
+        et.setSingleLine(true);
+        et.setFilters(new InputFilter[]{new InputFilter.LengthFilter(28)});
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Nome do carro")
+                .setView(et)
+                .setPositiveButton("Salvar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        String v = et.getText().toString().trim();
+                        if (v.length() == 0) v = "Meu carro";
+                        garage.rename(id, v);
+                        garageScreen.refresh();
+                        loadCar();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == REQ_IMG && res == RESULT_OK && data != null && data.getData() != null) saveCar(data.getData());
+        if (req == REQ_IMG && res == RESULT_OK && data != null && data.getData() != null) importCar(data.getData());
+    }
+
+    // ---------- garagem ----------
+    private void openGarage() {
+        closeDrawer();
+        closeMusic();
+        showOverlay(garageScreen);
+        garageScreen.onShown();
+    }
+
+    private void closeGarage() {
+        hideOverlay(garageScreen);
+    }
+
+    @Override
+    public void onCar() {
+        openGarage();
+    }
+
+    @Override
+    public void onGarageClose() {
+        closeGarage();
+    }
+
+    @Override
+    public String activeId() {
+        return prefs.getString("car", Garage.BUILTIN);
+    }
+
+    @Override
+    public void onGarageSelect(String id) {
+        prefs.edit().putString("car", id).apply();
+        loadCar();
+        garageScreen.refresh();
+        closeGarage();
+    }
+
+    @Override
+    public void onGarageAdd() {
+        Intent g = new Intent(Intent.ACTION_GET_CONTENT);
+        g.setType("image/*");
+        try {
+            startActivityForResult(Intent.createChooser(g, "Escolha a imagem do carro (PNG sem fundo)"), REQ_IMG);
+        } catch (Exception e) {
+            toast("Nenhum seletor de arquivos dispon\u00edvel");
+        }
+    }
+
+    @Override
+    public void onGarageEdit(final String id) {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(garage.nameOf(id))
+                .setItems(new String[]{"Renomear", "Excluir"}, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            askCarName(id, garage.nameOf(id));
+                        } else {
+                            confirmDelete(id);
+                        }
+                    }
+                }).show();
+    }
+
+    private void confirmDelete(final String id) {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Excluir " + garage.nameOf(id) + "?")
+                .setPositiveButton("Excluir", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        garage.delete(id);
+                        garageScreen.forget(id);
+                        if (id.equals(prefs.getString("car", Garage.BUILTIN))) {
+                            prefs.edit().putString("car", Garage.BUILTIN).apply();
+                            loadCar();
+                        }
+                        garageScreen.refresh();
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     private void updateClock() {
@@ -534,6 +676,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
 
     private void openMusic() {
         closeDrawer();
+        closeGarage();
         showOverlay(music);
         music.onShown();
     }
@@ -609,7 +752,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     }
 
     private void afterOverlay() {
-        if (drawer.getVisibility() != View.VISIBLE && music.getVisibility() != View.VISIBLE) home.setActive(true);
+        if (drawer.getVisibility() != View.VISIBLE && music.getVisibility() != View.VISIBLE
+                && garageScreen.getVisibility() != View.VISIBLE) home.setActive(true);
     }
 
     @Override
@@ -619,10 +763,13 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     }
 
     private void updateEngine() {
-        boolean on = sportOn && soundOn && resumed;
+        boolean on = sportOn && resumed;
+        handler.removeCallbacks(sportTick);
         if (on) {
+            engine.setMuted(!soundOn);
             engine.setVolume(VOLS[soundVol]);
             engine.start();
+            handler.post(sportTick);
             if (Build.VERSION.SDK_INT < 31 || granted(BT_PERM)) {
                 obd.start();
             } else {
@@ -632,7 +779,6 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         } else {
             engine.stop();
             obd.stop();
-            if (sportOn && resumed) home.sportInfo = "Som esportivo desligado";
         }
         home.refresh();
     }
@@ -721,8 +867,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         String[] items = {"Mudar tema (agora: " + Theme.NAMES[theme] + ")",
                 "Definir como tela inicial",
                 "Atualizar m\u00fasicas",
-                "Trocar imagem do carro",
-                "Voltar ao Palio padr\u00e3o",
+                "Garagem de carros",
+                "Usar o carro padr\u00e3o",
                 "Gerenciar apps (limpeza)",
                 "Configura\u00e7\u00f5es do Android",
                 "Zerar viagem",
@@ -750,6 +896,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     prefs.edit().putInt("theme", theme).apply();
                     home.setTheme(theme);
                     music.setAccent(Theme.ACCENT[theme]);
+                    garageScreen.setAccent(Theme.ACCENT[theme]);
                     break;
                 case 1:
                     Intent h = new Intent(Intent.ACTION_MAIN);
@@ -761,13 +908,12 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     loadLibrary();
                     break;
                 case 3:
-                    Intent g = new Intent(Intent.ACTION_GET_CONTENT);
-                    g.setType("image/*");
-                    startActivityForResult(Intent.createChooser(g, "Escolha a imagem do carro (PNG sem fundo)"), REQ_IMG);
+                    openGarage();
                     break;
                 case 4:
-                    new File(getFilesDir(), "car.png").delete();
+                    prefs.edit().putString("car", Garage.BUILTIN).apply();
                     loadCar();
+                    toast("Carro padr\u00e3o");
                     break;
                 case 5:
                     startActivity(new Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS));
@@ -813,7 +959,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     askPlate();
                     break;
                 default:
-                    toast("Painel Palio - launcher leve para a central");
+                    toast("Apex Dash - launcher esportivo para a central");
             }
         } catch (Exception e) {
             toast("N\u00e3o dispon\u00edvel nesta central");
@@ -883,6 +1029,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
 
     private void openDrawer(String title) {
         closeMusic();
+        closeGarage();
         drawerTitle.setText(pickSlot >= 0 ? title : title + "  (toque longo: informa\u00e7\u00f5es do app)");
         showOverlay(drawer);
         loadAppsAsync();

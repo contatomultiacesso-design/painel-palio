@@ -34,6 +34,7 @@ class HomeView extends View {
         void onNext();
         void onPrev();
         void onSport(boolean on);
+        void onCar();
     }
 
     static final int SLOTS = 5;
@@ -45,10 +46,10 @@ class HomeView extends View {
     String clock = "--:--", date = "", gpsText = "GPS desligado", carName = "";
     String nowTitle = "M\u00fasica", nowArtist = "";
     boolean gpsOn, hasAlt, nowPlaying, light, sport;
-    int speed, maxSpeed, avgSpeed, ramFree, alt, heading = -1;
+    int speed, maxSpeed, avgSpeed, ramFree, alt, heading = -1, rpm, gear;
     float tripKm, nowProgress;
     Bitmap nowArt;
-    String plate = "", sportInfo = "Som simulado pelo GPS";
+    String plate = "", sportInfo = "RPM simulado pelo GPS";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bg = new Paint();
@@ -71,7 +72,8 @@ class HomeView extends View {
     private float u = 1f, ox, oy, downX, downY;
     private boolean longFired;
     private Canvas cv;
-    private Shader glow, line, sportGlow;
+    private Shader glow, line, sportGlow, panelL, panelR, btnShader;
+    private final RectF rg = new RectF(), carRect = new RectF();
 
     // animacao
     private float intro, sportT, dispSpeed, pressAmt, phase;
@@ -275,6 +277,9 @@ class HomeView extends View {
         glow = new RadialGradient(X(89), Y(52), 38 * u, clear | 0x66000000, clear, Shader.TileMode.CLAMP);
         line = new LinearGradient(X(55), 0, X(123), 0, new int[]{clear, accent, clear}, null, Shader.TileMode.CLAMP);
         sportGlow = new RadialGradient(w / 2f, h * 0.5f, Math.max(w, h) * 0.7f, 0x00FF2D3D, 0x66FF2D3D, Shader.TileMode.CLAMP);
+        panelL = new LinearGradient(X(3), Y(26), X(52), Y(68), clear | 0x33000000, 0x08FFFFFF, Shader.TileMode.CLAMP);
+        panelR = new LinearGradient(X(175), Y(26), X(126), Y(68), clear | 0x33000000, 0x08FFFFFF, Shader.TileMode.CLAMP);
+        btnShader = new LinearGradient(X(8), 0, X(43), 0, 0xFFFF3B4A, 0xFFB5001F, Shader.TileMode.CLAMP);
     }
 
     // ---------- easing ----------
@@ -342,6 +347,7 @@ class HomeView extends View {
     }
 
     private void drawCar(float se) {
+        carRect.set(X(55), Y(24), X(123), Y(72));
         float ce = outCubic((intro - 0.05f) / 0.7f);
         float bob = light ? 0f : (float) Math.sin(phase * 1.3f) * 0.45f * u;
         float dim = 1f - 0.8f * se;
@@ -426,6 +432,7 @@ class HomeView extends View {
         if (se >= 0.99f) return;
         float dxl = -blk(0.12f, 0.55f) * 45 * u - se * 50 * u;
         float dxr = blk(0.12f, 0.55f) * 45 * u + se * 50 * u;
+        int edge = (accent & 0x00FFFFFF) | 0x66000000;
 
         // velocidade (esquerda)
         cv.save();
@@ -437,31 +444,28 @@ class HomeView extends View {
         path.lineTo(X(3), Y(68));
         path.close();
         p.setStyle(Paint.Style.FILL);
-        p.setShader(null);
-        p.setColor(0x14FFFFFF);
+        p.setShader(panelL);
         cv.drawPath(path, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.22f * u);
+        p.setColor(edge);
+        cv.drawPath(path, p);
+        p.setStyle(Paint.Style.FILL);
         p.setColor(accent);
         cv.drawRect(X(3), Y(26), X(3.8f), Y(68), p);
         txt("VELOCIDADE", 8, 33, 2.1f, MUTED, Paint.Align.LEFT, norm);
         String s = String.valueOf(Math.round(dispSpeed));
-        txt(s, 8, 53, 22, Color.WHITE, Paint.Align.LEFT, bold);
+        txt(s, 8, 52, 22, Color.WHITE, Paint.Align.LEFT, bold);
         float wv = p.measureText(s) / u;
-        txt("km/h", 8 + wv + 2, 53, 4.5f, MUTED, Paint.Align.LEFT, norm);
+        txt("km/h", 8 + wv + 2, 52, 4.5f, MUTED, Paint.Align.LEFT, norm);
         int filled = Math.min(24, Math.round(dispSpeed / 180f * 24));
         for (int i = 0; i < 24; i++) {
             p.setColor(i < filled ? accent : TRACK);
-            rf.set(X(8 + i * 1.75f), Y(59), X(8 + i * 1.75f + 1.35f), Y(61.2f));
+            rf.set(X(8 + i * 1.75f), Y(56.6f), X(8 + i * 1.75f + 1.35f), Y(58.8f));
             cv.drawRoundRect(rf, 0.3f * u, 0.3f * u, p);
         }
-        sportRect.set(X(8), Y(63.4f), X(29), Y(67.6f));
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFF2A1218);
-        cv.drawRoundRect(sportRect, 1.2f * u, 1.2f * u, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(0.25f * u);
-        p.setColor(0xFFFF2D3D);
-        cv.drawRoundRect(sportRect, 1.2f * u, 1.2f * u, p);
-        txt("ESPORTIVO", 18.5f, 66.4f, 2.3f, 0xFFFF6A75, Paint.Align.CENTER, bold);
+        drawSportButton();
         cv.restore();
 
         // viagem (direita)
@@ -474,8 +478,14 @@ class HomeView extends View {
         path.lineTo(X(126), Y(68));
         path.close();
         p.setStyle(Paint.Style.FILL);
-        p.setColor(0x14FFFFFF);
+        p.setShader(panelR);
         cv.drawPath(path, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.22f * u);
+        p.setColor(edge);
+        cv.drawPath(path, p);
+        p.setStyle(Paint.Style.FILL);
         p.setColor(accent);
         cv.drawRect(X(174.2f), Y(26), X(175), Y(68), p);
         txt("DIST\u00c2NCIA DA VIAGEM", 170, 33, 2.1f, MUTED, Paint.Align.RIGHT, norm);
@@ -483,6 +493,40 @@ class HomeView extends View {
         txt("VELOCIDADE M\u00c1XIMA", 170, 53, 2.1f, MUTED, Paint.Align.RIGHT, norm);
         valueUnit(String.valueOf(maxSpeed), "km/h", 170, 63);
         cv.restore();
+    }
+
+    private void drawSportButton() {
+        float x1 = 8f, y1 = 61.4f, x2 = 43f, y2 = 67.2f;
+        sportRect.set(X(x1 - 1f), Y(y1 - 1.2f), X(x2 + 1f), Y(y2 + 1f));
+        float pulse = light ? 0.6f : 0.5f + 0.5f * (float) Math.sin(phase * 3f);
+        // brilho pulsante atras do botao
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        p.setColor(0xFFFF2D3D);
+        p.setAlpha((int) (35 + 55 * pulse));
+        rg.set(X(x1) - 0.8f * u, Y(y1) - 0.8f * u, X(x2) + 0.8f * u, Y(y2) + 0.8f * u);
+        cv.drawRoundRect(rg, 2.2f * u, 2.2f * u, p);
+        p.setAlpha(255);
+        // corpo do botao
+        rf.set(X(x1), Y(y1), X(x2), Y(y2));
+        p.setShader(btnShader);
+        cv.drawRoundRect(rf, 1.8f * u, 1.8f * u, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.22f * u);
+        p.setColor(0x66FFFFFF);
+        cv.drawRoundRect(rf, 1.8f * u, 1.8f * u, p);
+        // icone de velocimetro
+        float ix = x1 + 4.2f, iy = y2 - 1.5f, ir = 2.3f;
+        rg.set(X(ix - ir), Y(iy - ir), X(ix + ir), Y(iy + ir));
+        p.setStrokeWidth(0.5f * u);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(Color.WHITE);
+        cv.drawArc(rg, 180, 180, false, p);
+        cv.drawLine(X(ix), Y(iy), X(ix + 1.5f), Y(iy - 1.3f), p);
+        p.setStyle(Paint.Style.FILL);
+        cv.drawCircle(X(ix), Y(iy), 0.45f * u, p);
+        txt("MODO ESPORTIVO", x1 + 4f + (x2 - x1 - 4f) / 2f, (y1 + y2) / 2f + 0.95f, 2.5f, Color.WHITE, Paint.Align.CENTER, bold);
     }
 
     private void valueUnit(String value, String unit, float rightX, float baseY) {
@@ -499,7 +543,7 @@ class HomeView extends View {
         float t = sportT;
         if (t <= 0.001f) return;
         float s = outBack(t);
-        float cx = 89f, cy = 48f, R = 26f * s;
+        float cx = 89f, cy = 49.5f, R = 25f * s;
         int hot = hotColor();
         // linhas de velocidade
         if (!light) {
@@ -517,8 +561,22 @@ class HomeView extends View {
             }
             p.setAlpha(255);
         }
-        // brilho
+        // luzes de troca de marcha (RPM)
+        float rp = clamp01(rpm / 7000f);
+        boolean flash = rp > 0.93f && ((int) (phase * 12f)) % 2 == 0;
         p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        for (int i = 0; i < 24; i++) {
+            boolean on = i < Math.round(rp * 24f);
+            int col = i < 12 ? 0xFF2FD37A : (i < 19 ? 0xFFFFB020 : 0xFFFF2D3D);
+            if (flash) col = 0xFFFF2D3D;
+            p.setColor(on || flash ? col : 0xFF1C2A40);
+            p.setAlpha((int) (255 * t));
+            rf.set(X(59 + i * 2.5f), Y(21.2f), X(59 + i * 2.5f + 2.05f), Y(23f));
+            cv.drawRoundRect(rf, 0.4f * u, 0.4f * u, p);
+        }
+        p.setAlpha(255);
+        // brilho
         for (int k = 3; k >= 1; k--) {
             p.setColor(hot);
             p.setAlpha((int) (20 * t * (4 - k)));
@@ -553,13 +611,15 @@ class HomeView extends View {
             }
         }
         // centro
+        String g = gear <= 0 ? "N" : String.valueOf(gear);
         txt("MODO ESPORTIVO", cx, cy - 13f * s, 2.3f, hot, Paint.Align.CENTER, bold);
         txt(String.valueOf(Math.round(dispSpeed)), cx, cy + 6f * s, 20f * s, Color.WHITE, Paint.Align.CENTER, bold);
-        txt("km/h", cx, cy + 12f * s, 3.4f * s, MUTED, Paint.Align.CENTER, norm);
+        txt("km/h", cx, cy + 11.2f * s, 3.3f * s, MUTED, Paint.Align.CENTER, norm);
+        txt(rpm + " RPM    MARCHA " + g, cx, cy + 15.8f * s, 2.4f * s, hot, Paint.Align.CENTER, bold);
         String st = "M\u00c1X " + maxSpeed + "    VIAGEM " + String.format(Locale.US, "%.1f", tripKm).replace('.', ',') + " km";
-        txt(st, cx, cy + 19.5f * s, 2.3f * s, MUTED, Paint.Align.CENTER, norm);
-        txt(sportInfo, cx, cy + 23.2f * s, 2.0f * s, hot, Paint.Align.CENTER, norm);
-        txt("toque para sair", cx, cy + 26.4f * s, 1.6f * s, 0xFF4F5F76, Paint.Align.CENTER, norm);
+        txt(st, cx, cy + 19.8f * s, 2.1f * s, MUTED, Paint.Align.CENTER, norm);
+        txt(sportInfo, cx, cy + 23f * s, 1.8f * s, hot, Paint.Align.CENTER, norm);
+        txt("toque para sair", cx, cy + 25.6f * s, 1.5f * s, 0xFF4F5F76, Paint.Align.CENTER, norm);
         gaugeRect.set(X(cx - R), Y(cy - R), X(cx + R), Y(cy + R));
     }
 
@@ -844,5 +904,6 @@ class HomeView extends View {
         else if (prevRect.contains(x, y)) listener.onPrev();
         else if (nextRect.contains(x, y)) listener.onNext();
         else if (miniRect.contains(x, y)) listener.onMusic();
+        else if (!sport && carRect.contains(x, y)) listener.onCar();
     }
 }
