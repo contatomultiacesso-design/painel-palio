@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -35,6 +36,8 @@ class HomeView extends View {
         void onPrev();
         void onSport(boolean on);
         void onCar();
+        void onRev(boolean down);
+        void onEngineProfile();
     }
 
     static final int SLOTS = 5;
@@ -49,7 +52,13 @@ class HomeView extends View {
     int speed, maxSpeed, avgSpeed, ramFree, alt, heading = -1, rpm, gear;
     float tripKm, nowProgress;
     Bitmap nowArt;
-    String plate = "", sportInfo = "RPM simulado pelo GPS";
+    String sportInfo = "RPM simulado pelo GPS", engineName = "4 cil. turbo";
+    Bitmap plateBmp;
+    float[] plateQuad;
+    private final Matrix plateM = new Matrix();
+    private final float[] plateSrc = new float[8], plateDst = new float[8];
+    private final RectF revRect = new RectF(), profileRect = new RectF();
+    private boolean revPressed;
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bg = new Paint();
@@ -374,58 +383,30 @@ class HomeView extends View {
             p.setColor(Color.WHITE);
             p.setAlpha((int) (255 * ce * dim));
             cv.drawBitmap(car, null, rf, p);
+            if (plateBmp != null && plateQuad != null) {
+                for (int k = 0; k < 4; k++) {
+                    plateDst[2 * k] = rf.left + plateQuad[2 * k] * rf.width();
+                    plateDst[2 * k + 1] = rf.top + plateQuad[2 * k + 1] * rf.height();
+                }
+                if (plateM.setPolyToPoly(plateSrc, 0, plateDst, 0, 4)) cv.drawBitmap(plateBmp, plateM, p);
+            }
             p.setAlpha(255);
             cv.restore();
         }
-        if (se < 0.3f) {
-            if (plate.length() > 0) {
-                drawPlate(81f, 71.6f, 16f);
-                txt(carName, 79f, 75.4f, 2.2f, MUTED, Paint.Align.RIGHT, norm);
-            } else {
-                txt(carName, 89, 74.5f, 2.4f, MUTED, Paint.Align.CENTER, norm);
-            }
-        }
+        if (se < 0.3f) txt(carName, 89, 74.5f, 2.4f, MUTED, Paint.Align.CENTER, norm);
     }
 
-    private void drawPlate(float x, float y, float w) {
-        float h = w / 3.08f;
-        rf.set(X(x), Y(y), X(x + w), Y(y + h));
-        p.setStyle(Paint.Style.FILL);
-        p.setShader(null);
-        p.setColor(0xFFF2F2F2);
-        cv.drawRoundRect(rf, 0.5f * u, 0.5f * u, p);
-        cv.save();
-        cv.clipRect(rf.left, rf.top, rf.right, rf.top + h * 0.26f * u);
-        p.setColor(0xFF1A3A8F);
-        cv.drawRoundRect(rf, 0.5f * u, 0.5f * u, p);
-        cv.restore();
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(0.15f * u);
-        p.setColor(0xFF555B66);
-        cv.drawRoundRect(rf, 0.5f * u, 0.5f * u, p);
-        txt("BRASIL", x + w / 2, y + h * 0.2f, h * 0.2f, Color.WHITE, Paint.Align.CENTER, bold);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFF1E9B3C);
-        rf.set(X(x + w - h * 0.36f), Y(y + h * 0.05f), X(x + w - h * 0.08f), Y(y + h * 0.2f));
-        cv.drawRect(rf, p);
-        p.setColor(0xFFF5D100);
-        path.reset();
-        path.moveTo(rf.centerX(), rf.top + 0.12f * rf.height());
-        path.lineTo(rf.right - 0.14f * rf.width(), rf.centerY());
-        path.lineTo(rf.centerX(), rf.bottom - 0.12f * rf.height());
-        path.lineTo(rf.left + 0.14f * rf.width(), rf.centerY());
-        path.close();
-        cv.drawPath(path, p);
-        p.setColor(Color.WHITE);
-        cv.drawCircle(X(x + h * 0.2f), Y(y + h * 0.125f), h * 0.07f * u, p);
-        float sz = h * 0.62f;
-        p.setTypeface(bold);
-        p.setTextSize(sz * u);
-        while (sz > 1f && p.measureText(plate) > w * 0.88f * u) {
-            sz -= 0.1f;
-            p.setTextSize(sz * u);
+    void setPlate(String text, boolean dark, float[] quad) {
+        plateQuad = quad;
+        if (text == null || text.length() == 0) {
+            plateBmp = null;
+        } else {
+            plateBmp = PlateArt.render(text, dark, 360);
+            int w = plateBmp.getWidth(), h = plateBmp.getHeight();
+            plateSrc[0] = 0; plateSrc[1] = 0; plateSrc[2] = w; plateSrc[3] = 0;
+            plateSrc[4] = w; plateSrc[5] = h; plateSrc[6] = 0; plateSrc[7] = h;
         }
-        txt(plate, x + w / 2, y + h * 0.9f, sz, 0xFF1A1A1A, Paint.Align.CENTER, bold);
+        wake();
     }
 
     private void drawPanels(float se) {
@@ -621,6 +602,47 @@ class HomeView extends View {
         txt(sportInfo, cx, cy + 23f * s, 1.8f * s, hot, Paint.Align.CENTER, norm);
         txt("toque para sair", cx, cy + 25.6f * s, 1.5f * s, 0xFF4F5F76, Paint.Align.CENTER, norm);
         gaugeRect.set(X(cx - R), Y(cy - R), X(cx + R), Y(cy + R));
+        drawSportControls();
+    }
+
+    private void drawSportControls() {
+        float e = sportE();
+        // pedal ACELERAR (direita)
+        cv.save();
+        cv.translate((1f - e) * 40f * u, 0);
+        float cx = 152f, cy = 50f, r = revPressed ? 10.3f : 9.5f;
+        revRect.set(X(cx - 11.5f), Y(cy - 11.5f), X(cx + 11.5f), Y(cy + 11.5f));
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        p.setColor(0xFFFF2D3D);
+        p.setAlpha(revPressed ? 120 : 45);
+        cv.drawCircle(X(cx), Y(cy), (r + 2.4f) * u, p);
+        p.setAlpha(255);
+        p.setColor(revPressed ? 0xFFFF4D5C : 0xFFC4122A);
+        cv.drawCircle(X(cx), Y(cy), r * u, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.3f * u);
+        p.setColor(0x88FFFFFF);
+        cv.drawCircle(X(cx), Y(cy), r * u, p);
+        txt("ACELERAR", cx, cy + 0.6f, 2.7f, Color.WHITE, Paint.Align.CENTER, bold);
+        txt("segure", cx, cy + 4f, 1.7f, 0xFFFFC6CB, Paint.Align.CENTER, norm);
+        txt("para testar o som", cx, cy + 15.5f, 1.6f, 0xFF4F5F76, Paint.Align.CENTER, norm);
+        cv.restore();
+        // perfil do motor (esquerda)
+        cv.save();
+        cv.translate(-(1f - e) * 40f * u, 0);
+        profileRect.set(X(9), Y(44), X(41), Y(56));
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF142033);
+        cv.drawRoundRect(profileRect, 1.8f * u, 1.8f * u, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.25f * u);
+        p.setColor(accent);
+        cv.drawRoundRect(profileRect, 1.8f * u, 1.8f * u, p);
+        txt("MOTOR", 25, 48.4f, 1.7f, MUTED, Paint.Align.CENTER, norm);
+        txt(engineName, 25, 53.2f, 2.9f, Color.WHITE, Paint.Align.CENTER, bold);
+        txt("toque para trocar", 25, 59.6f, 1.5f, 0xFF4F5F76, Paint.Align.CENTER, norm);
+        cv.restore();
     }
 
     private void drawTop() {
@@ -856,6 +878,12 @@ class HomeView extends View {
                 downX = e.getX();
                 downY = e.getY();
                 longFired = false;
+                if (sport && sportT > 0.5f && revRect.contains(downX, downY)) {
+                    revPressed = true;
+                    if (listener != null) listener.onRev(true);
+                    wake();
+                    return true;
+                }
                 int i = hitSlot(downX, downY);
                 pressIdx = i;
                 pressing = i >= 0;
@@ -870,12 +898,24 @@ class HomeView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                if (revPressed) {
+                    revPressed = false;
+                    if (listener != null) listener.onRev(false);
+                    wake();
+                    return true;
+                }
                 handler.removeCallbacks(longPress);
                 pressing = false;
                 wake();
                 if (!longFired) click(e.getX(), e.getY());
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                if (revPressed) {
+                    revPressed = false;
+                    if (listener != null) listener.onRev(false);
+                    wake();
+                    return true;
+                }
                 handler.removeCallbacks(longPress);
                 pressing = false;
                 wake();
@@ -888,6 +928,10 @@ class HomeView extends View {
     private void click(float x, float y) {
         if (sport && sportT > 0.5f && gaugeRect.contains(x, y)) {
             setSport(false);
+            return;
+        }
+        if (sport && sportT > 0.5f && profileRect.contains(x, y)) {
+            if (listener != null) listener.onEngineProfile();
             return;
         }
         if (!sport && sportT < 0.5f && sportRect.contains(x, y)) {

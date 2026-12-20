@@ -55,7 +55,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-public class MainActivity extends Activity implements HomeView.Listener, LocationListener, MusicScreen.Host, GarageScreen.Host {
+public class MainActivity extends Activity implements HomeView.Listener, LocationListener, MusicScreen.Host, GarageScreen.Host, PlateEditScreen.Host {
 
     private static final int REQ_PERM = 10;
     private static final int REQ_IMG = 20;
@@ -91,6 +91,11 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     private EngineSound engine;
     private Garage garage;
     private GarageScreen garageScreen;
+    private PlateEditScreen plateEdit;
+    private Bitmap carBmp;
+    private int engineProfile;
+    private static final float[] QUAD_BUILTIN = {0.0909f, 0.6949f, 0.1909f, 0.7002f, 0.1900f, 0.7619f, 0.0918f, 0.7566f};
+    private static final float[] QUAD_GENERIC = {0.10f, 0.70f, 0.28f, 0.70f, 0.28f, 0.77f, 0.10f, 0.77f};
     private ObdClient obd;
     private final Runnable sportTick = new Runnable() {
         @Override
@@ -164,6 +169,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         soundOn = prefs.getBoolean("sound", true);
         soundVol = Math.max(0, Math.min(2, prefs.getInt("svol", 1)));
         engine = new EngineSound();
+        engineProfile = Math.max(0, Math.min(EngineSynth.NAMES.length - 1, prefs.getInt("eprof", 0)));
+        engine.setProfile(engineProfile);
         obd = new ObdClient(this, obdListener);
         player = Player.get(this);
 
@@ -173,13 +180,13 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         home.listener = this;
         home.setTheme(theme);
         home.setLight(light);
-        home.plate = prefs.getString("plate", "");
+        home.engineName = EngineSynth.NAMES[engineProfile];
         root.addView(home, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         buildDrawer();
         music = new MusicScreen(this, player, this);
         music.setVisibility(View.GONE);
-        music.setAccent(Theme.ACCENT[theme]);
+        music.setTheme(theme);
         root.addView(music, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         garage = new Garage(this);
@@ -193,6 +200,10 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         garageScreen.setVisibility(View.GONE);
         garageScreen.setAccent(Theme.ACCENT[theme]);
         root.addView(garageScreen, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        plateEdit = new PlateEditScreen(this, this);
+        plateEdit.setVisibility(View.GONE);
+        root.addView(plateEdit, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
@@ -273,11 +284,13 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         closeDrawer();
         closeMusic();
         closeGarage();
+        hideOverlay(plateEdit);
     }
 
     @Override
     public void onBackPressed() {
-        if (garageScreen.getVisibility() == View.VISIBLE) closeGarage();
+        if (plateEdit.getVisibility() == View.VISIBLE) hideOverlay(plateEdit);
+        else if (garageScreen.getVisibility() == View.VISIBLE) closeGarage();
         else if (music.getVisibility() == View.VISIBLE) closeMusic();
         else if (drawer.getVisibility() == View.VISIBLE) closeDrawer();
         // como e a tela inicial, o botao voltar nao fecha o painel
@@ -372,7 +385,103 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 bmp = BitmapFactory.decodeResource(getResources(), rid, o);
             }
         }
+        carBmp = bmp;
         home.setCar(bmp, name);
+        applyPlate();
+    }
+
+    private float[] parseQuad(String t) {
+        if (t == null) return null;
+        String[] a = t.split(",");
+        if (a.length != 8) return null;
+        float[] q = new float[8];
+        try {
+            for (int i = 0; i < 8; i++) q[i] = Float.parseFloat(a[i]);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return q;
+    }
+
+    private float[] quadFor(String id) {
+        float[] q = parseQuad(prefs.getString("pq_" + id, null));
+        if (q != null) return q;
+        return (Garage.BUILTIN.equals(id) ? QUAD_BUILTIN : QUAD_GENERIC).clone();
+    }
+
+    private void applyPlate() {
+        String id = prefs.getString("car", Garage.BUILTIN);
+        home.setPlate(prefs.getString("plate", ""), prefs.getBoolean("plateDark", false), quadFor(id));
+    }
+
+    private void openPlateEditor() {
+        String text = prefs.getString("plate", "");
+        if (text.length() == 0) {
+            toast("Digite a placa primeiro (Ajustes > Placa do carro)");
+            return;
+        }
+        if (carBmp == null) return;
+        closeDrawer();
+        closeMusic();
+        closeGarage();
+        plateEdit.open(carBmp, PlateArt.render(text, prefs.getBoolean("plateDark", false), 360), quadFor(activeId()));
+        showOverlay(plateEdit);
+    }
+
+    @Override
+    public void onPlateSave(float[] q) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 8; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(q[i]);
+        }
+        prefs.edit().putString("pq_" + activeId(), sb.toString()).apply();
+        applyPlate();
+        hideOverlay(plateEdit);
+        toast("Placa posicionada");
+    }
+
+    @Override
+    public void onPlateCancel() {
+        hideOverlay(plateEdit);
+    }
+
+    @Override
+    public void onPlateReset() {
+        prefs.edit().remove("pq_" + activeId()).apply();
+        plateEdit.setQuad(quadFor(activeId()));
+        applyPlate();
+    }
+
+    @Override
+    public void onRev(boolean down) {
+        engine.setRev(down);
+    }
+
+    @Override
+    public void onEngineProfile() {
+        engineProfile = (engineProfile + 1) % EngineSynth.NAMES.length;
+        prefs.edit().putInt("eprof", engineProfile).apply();
+        engine.setProfile(engineProfile);
+        home.engineName = EngineSynth.NAMES[engineProfile];
+        home.refresh();
+    }
+
+    private void chooseHome() {
+        try {
+            startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            Intent h = new Intent(Intent.ACTION_MAIN);
+            h.addCategory(Intent.CATEGORY_HOME);
+            h.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(h);
+            toast("Se aparecer a escolha, toque em Apex Dash e depois em Sempre");
+        } catch (Exception e) {
+            toast("N\u00e3o dispon\u00edvel nesta central");
+        }
     }
 
     private boolean hasTransparency(Bitmap b) {
@@ -509,6 +618,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     public void onClick(DialogInterface d, int w) {
                         garage.delete(id);
                         garageScreen.forget(id);
+                        prefs.edit().remove("pq_" + id).apply();
                         if (id.equals(prefs.getString("car", Garage.BUILTIN))) {
                             prefs.edit().putString("car", Garage.BUILTIN).apply();
                             loadCar();
@@ -753,7 +863,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
 
     private void afterOverlay() {
         if (drawer.getVisibility() != View.VISIBLE && music.getVisibility() != View.VISIBLE
-                && garageScreen.getVisibility() != View.VISIBLE) home.setActive(true);
+                && garageScreen.getVisibility() != View.VISIBLE
+                && plateEdit.getVisibility() != View.VISIBLE) home.setActive(true);
     }
 
     @Override
@@ -797,8 +908,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     public void onClick(DialogInterface d, int w) {
                         String v = et.getText().toString().trim();
                         prefs.edit().putString("plate", v).apply();
-                        home.plate = v;
-                        home.refresh();
+                        applyPlate();
                     }
                 })
                 .setNegativeButton("Cancelar", null)
@@ -877,6 +987,9 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 "Volume do motor: " + VOL_NAMES[soundVol],
                 "Parear adaptador OBD2 (Bluetooth)",
                 "Placa do carro (texto)",
+                "Posicionar placa no carro",
+                "Estilo da placa: " + (prefs.getBoolean("plateDark", false) ? "preta" : "branca"),
+                "Perfil do motor: " + EngineSynth.NAMES[engineProfile],
                 "Sobre"};
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Ajustes")
@@ -895,14 +1008,11 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     theme = (theme + 1) % Theme.NAMES.length;
                     prefs.edit().putInt("theme", theme).apply();
                     home.setTheme(theme);
-                    music.setAccent(Theme.ACCENT[theme]);
+                    music.setTheme(theme);
                     garageScreen.setAccent(Theme.ACCENT[theme]);
                     break;
                 case 1:
-                    Intent h = new Intent(Intent.ACTION_MAIN);
-                    h.addCategory(Intent.CATEGORY_HOME);
-                    h.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(h);
+                    chooseHome();
                     break;
                 case 2:
                     loadLibrary();
@@ -936,7 +1046,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     light = !light;
                     prefs.edit().putBoolean("light", light).apply();
                     home.setLight(light);
-        home.plate = prefs.getString("plate", "");
+        home.engineName = EngineSynth.NAMES[engineProfile];
                     toast(light ? "Modo leve ligado" : "Modo leve desligado");
                     break;
                 case 9:
@@ -957,6 +1067,17 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     break;
                 case 12:
                     askPlate();
+                    break;
+                case 13:
+                    openPlateEditor();
+                    break;
+                case 14:
+                    prefs.edit().putBoolean("plateDark", !prefs.getBoolean("plateDark", false)).apply();
+                    applyPlate();
+                    break;
+                case 15:
+                    onEngineProfile();
+                    toast("Motor: " + EngineSynth.NAMES[engineProfile]);
                     break;
                 default:
                     toast("Apex Dash - launcher esportivo para a central");
