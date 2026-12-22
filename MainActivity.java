@@ -180,6 +180,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         home.listener = this;
         home.setTheme(theme);
         home.setLight(light);
+        home.setLayout(prefs.getInt("layout", 1));
         home.engineName = EngineSynth.NAMES[engineProfile];
         root.addView(home, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -467,6 +468,43 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         home.refresh();
     }
 
+    private void chooseLayout() {
+        final int cur = prefs.getInt("layout", 1);
+        String[] opts = {"Moderna: menu lateral, mini mapa e estrada animada", "Cl\u00e1ssica: o painel anterior"};
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Interface do painel")
+                .setSingleChoiceItems(opts, cur == 0 ? 1 : 0, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        int l = which == 0 ? 1 : 0;
+                        prefs.edit().putInt("layout", l).apply();
+                        home.setLayout(l);
+                        d.dismiss();
+                    }
+                })
+                .setNegativeButton("Fechar", null)
+                .show();
+    }
+
+    @Override
+    public void onNav() {
+        PackageManager pm = getPackageManager();
+        for (int i = 0; i < 2; i++) {
+            String pkg = slotPkg(i);
+            Intent li = pkg == null || pkg.length() == 0 ? null : pm.getLaunchIntentForPackage(pkg);
+            if (li != null) {
+                li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(li);
+                } catch (Exception e) {
+                    toast("N\u00e3o foi poss\u00edvel abrir");
+                }
+                return;
+            }
+        }
+        onShortcut(0, false);
+    }
+
     private void chooseHome() {
         try {
             startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
@@ -698,6 +736,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         int s = loc.hasSpeed() ? Math.round(loc.getSpeed() * 3.6f) : 0;
         if (s < 3) s = 0;
         engine.setGpsSpeed(s);
+        home.onFix(loc.getLatitude(), loc.getLongitude(), loc.hasBearing() ? loc.getBearing() : -1f, s);
         home.speed = s;
         if (s > maxSpeed) maxSpeed = s;
         if (s > 0) {
@@ -990,6 +1029,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 "Posicionar placa no carro",
                 "Estilo da placa: " + (prefs.getBoolean("plateDark", false) ? "preta" : "branca"),
                 "Perfil do motor: " + EngineSynth.NAMES[engineProfile],
+                "Interface do painel: " + (prefs.getInt("layout", 1) == 1 ? "Moderna" : "Cl\u00e1ssica"),
                 "Sobre"};
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Ajustes")
@@ -1046,6 +1086,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                     light = !light;
                     prefs.edit().putBoolean("light", light).apply();
                     home.setLight(light);
+        home.setLayout(prefs.getInt("layout", 1));
         home.engineName = EngineSynth.NAMES[engineProfile];
                     toast(light ? "Modo leve ligado" : "Modo leve desligado");
                     break;
@@ -1078,6 +1119,9 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 case 15:
                     onEngineProfile();
                     toast("Motor: " + EngineSynth.NAMES[engineProfile]);
+                    break;
+                case 16:
+                    chooseLayout();
                     break;
                 default:
                     toast("Apex Dash - launcher esportivo para a central");

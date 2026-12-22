@@ -11,6 +11,7 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.SweepGradient;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
@@ -38,6 +39,7 @@ class HomeView extends View {
         void onCar();
         void onRev(boolean down);
         void onEngineProfile();
+        void onNav();
     }
 
     static final int SLOTS = 5;
@@ -59,6 +61,16 @@ class HomeView extends View {
     private final float[] plateSrc = new float[8], plateDst = new float[8];
     private final RectF revRect = new RectF(), profileRect = new RectF();
     private boolean revPressed;
+    int layout = 1;
+    private float roadOff, mapHead, mapHeadDisp, curX, curY;
+    private final float[] trailX = new float[400], trailY = new float[400];
+    private int trailN;
+    private double lat0, lon0;
+    private boolean hasFix;
+    private final RectF[] railRect = new RectF[6];
+    private final RectF mapRect = new RectF();
+    private Shader skyShader, roadShader, discShader, gaugeSweep;
+    private final float[] starX = new float[46], starY = new float[46], starA = new float[46];
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bg = new Paint();
@@ -99,14 +111,14 @@ class HomeView extends View {
             lastTick = now;
             boolean moving = step(dt);
             boolean idle = !light && active && windowVisible;
-            if (!moving && idle && sportT <= 0f && getWidth() > 0) {
+            if (!moving && idle && sportT <= 0f && layout == 0 && getWidth() > 0) {
                 invalidate((int) X(40), (int) Y(16), (int) X(138), (int) Y(78));
             } else {
                 invalidate();
             }
             if (moving || idle) {
                 running = true;
-                postDelayed(this, moving ? 20 : 50);
+                postDelayed(this, moving ? 20 : (layout == 1 ? 40 : 50));
             }
         }
     };
@@ -126,6 +138,12 @@ class HomeView extends View {
     HomeView(Context c) {
         super(c);
         for (int i = 0; i < slotRect.length; i++) slotRect[i] = new RectF();
+        for (int i = 0; i < railRect.length; i++) railRect[i] = new RectF();
+        for (int i = 0; i < starX.length; i++) {
+            starX[i] = rnd.nextFloat();
+            starY[i] = rnd.nextFloat() * 0.5f;
+            starA[i] = 0.3f + rnd.nextFloat() * 0.6f;
+        }
         for (int i = 0; i < sx.length; i++) {
             sx[i] = rnd.nextFloat();
             sy[i] = 0.15f + rnd.nextFloat() * 0.6f;
@@ -184,6 +202,37 @@ class HomeView extends View {
         wake();
     }
 
+    void setLayout(int l) {
+        layout = l == 0 ? 0 : 1;
+        startEnter();
+    }
+
+    void onFix(double lat, double lon, float bearing, int kmh) {
+        if (!hasFix) {
+            lat0 = lat;
+            lon0 = lon;
+            hasFix = true;
+            trailN = 0;
+        }
+        float x = (float) ((lon - lon0) * Math.cos(Math.toRadians(lat0)) * 111320.0);
+        float y = (float) ((lat - lat0) * 110540.0);
+        curX = x;
+        curY = y;
+        if (bearing >= 0f && kmh > 3) mapHead = bearing;
+        if (trailN > 0 && Math.hypot(x - trailX[trailN - 1], y - trailY[trailN - 1]) > 300) trailN = 0;
+        if (trailN == 0 || Math.hypot(x - trailX[trailN - 1], y - trailY[trailN - 1]) > 12) {
+            if (trailN == trailX.length) {
+                System.arraycopy(trailX, 100, trailX, 0, trailN - 100);
+                System.arraycopy(trailY, 100, trailY, 0, trailN - 100);
+                trailN -= 100;
+            }
+            trailX[trailN] = x;
+            trailY[trailN] = y;
+            trailN++;
+        }
+        wake();
+    }
+
     void startEnter() {
         intro = 0f;
         wake();
@@ -212,6 +261,7 @@ class HomeView extends View {
             dispSpeed = speed;
             pressAmt = pressing ? 1f : 0f;
             System.arraycopy(tg, 0, dispG, 0, 4);
+            mapHeadDisp = mapHead;
             return false;
         }
         boolean moving = false;
@@ -247,6 +297,11 @@ class HomeView extends View {
             }
         }
         phase += dt;
+        if (layout == 1) {
+            roadOff = (roadOff + dt * (0.35f + dispSpeed / 45f)) % 1f;
+            float hd = ((mapHead - mapHeadDisp + 540f) % 360f) - 180f;
+            mapHeadDisp += hd * Math.min(1f, dt * 4f);
+        }
         if (sportT > 0f) {
             for (int i = 0; i < sx.length; i++) {
                 sx[i] -= (0.25f + dispSpeed / 70f) * dt;
@@ -289,6 +344,14 @@ class HomeView extends View {
         panelL = new LinearGradient(X(3), Y(26), X(52), Y(68), clear | 0x33000000, 0x08FFFFFF, Shader.TileMode.CLAMP);
         panelR = new LinearGradient(X(175), Y(26), X(126), Y(68), clear | 0x33000000, 0x08FFFFFF, Shader.TileMode.CLAMP);
         btnShader = new LinearGradient(X(8), 0, X(43), 0, 0xFFFF3B4A, 0xFFB5001F, Shader.TileMode.CLAMP);
+        skyShader = new LinearGradient(0, Y(57.7f), 0, Y(78.6f), 0xFF0B1630, 0xFF16264A, Shader.TileMode.CLAMP);
+        roadShader = new LinearGradient(0, Y(63f), 0, Y(78.6f), 0xFF0E1424, 0xFF1A2338, Shader.TileMode.CLAMP);
+        discShader = new RadialGradient(0, 0, 20.5f * u, clear | 0x99000000, clear, Shader.TileMode.CLAMP);
+        SweepGradient sg = new SweepGradient(X(94.6f), Y(37.3f), new int[]{0xFF2F7BFF, 0xFF8A5CFF, 0xFFFF2D3D, 0xFFFF2D3D}, new float[]{0f, 0.35f, 0.75f, 1f});
+        Matrix gm = new Matrix();
+        gm.setRotate(135f, X(94.6f), Y(37.3f));
+        sg.setLocalMatrix(gm);
+        gaugeSweep = sg;
     }
 
     // ---------- easing ----------
@@ -329,12 +392,18 @@ class HomeView extends View {
             p.setShader(null);
             p.setAlpha(255);
         }
-        drawCar(se);
-        drawPanels(se);
-        drawSport();
-        drawTop();
-        drawShortcuts();
-        drawMini();
+        if (layout == 1) {
+            drawModernCards(se);
+            drawSport();
+            drawModernChrome();
+        } else {
+            drawCar(se);
+            drawPanels(se);
+            drawSport();
+            drawTop();
+            drawShortcuts();
+            drawMini();
+        }
         if (intro < 1f) {
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
@@ -631,7 +700,8 @@ class HomeView extends View {
         // perfil do motor (esquerda)
         cv.save();
         cv.translate(-(1f - e) * 40f * u, 0);
-        profileRect.set(X(9), Y(44), X(41), Y(56));
+        float lx = layout == 1 ? 31f : 25f;
+        profileRect.set(X(lx - 16f), Y(44), X(lx + 16f), Y(56));
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xFF142033);
         cv.drawRoundRect(profileRect, 1.8f * u, 1.8f * u, p);
@@ -639,9 +709,9 @@ class HomeView extends View {
         p.setStrokeWidth(0.25f * u);
         p.setColor(accent);
         cv.drawRoundRect(profileRect, 1.8f * u, 1.8f * u, p);
-        txt("MOTOR", 25, 48.4f, 1.7f, MUTED, Paint.Align.CENTER, norm);
-        txt(engineName, 25, 53.2f, 2.9f, Color.WHITE, Paint.Align.CENTER, bold);
-        txt("toque para trocar", 25, 59.6f, 1.5f, 0xFF4F5F76, Paint.Align.CENTER, norm);
+        txt("MOTOR", lx, 48.4f, 1.7f, MUTED, Paint.Align.CENTER, norm);
+        txt(engineName, lx, 53.2f, 2.9f, Color.WHITE, Paint.Align.CENTER, bold);
+        txt("toque para trocar", lx, 59.6f, 1.5f, 0xFF4F5F76, Paint.Align.CENTER, norm);
         cv.restore();
     }
 
@@ -863,6 +933,641 @@ class HomeView extends View {
         nextRect.set(X(cxs[2] - 4.2f), Y(y1), X(cxs[2] + 4.2f), Y(y2));
     }
 
+    // ================= interface moderna =================
+    private void card(float x, float y, float w, float h) {
+        rf.set(X(x), Y(y), X(x + w), Y(y + h));
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xE00F1A2C);
+        cv.drawRoundRect(rf, 3.3f * u, 3.3f * u, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.16f * u);
+        p.setColor(0xFF1F2E49);
+        cv.drawRoundRect(rf, 3.3f * u, 3.3f * u, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    private void chip(float x, float y, String text) {
+        p.setTypeface(bold);
+        p.setTextSize(1.5f * u);
+        float w = Math.max(9.4f, p.measureText(text) / u + 2.6f);
+        rf.set(X(x), Y(y), X(x + w), Y(y + 2.9f));
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF121E33);
+        cv.drawRoundRect(rf, 1.45f * u, 1.45f * u, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.14f * u);
+        p.setColor(0xFF22304A);
+        cv.drawRoundRect(rf, 1.45f * u, 1.45f * u, p);
+        txt(text, x + w / 2f, y + 2.0f, 1.5f, 0xFFDCE6F5, Paint.Align.CENTER, bold);
+    }
+
+    private void icon(int kind, float cx, float cy, float s, int color) {
+        p.setShader(null);
+        p.setColor(color);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.2f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        switch (kind) {
+            case 0:
+                path.reset();
+                path.moveTo(cx - s, cy + 0.1f * s);
+                path.lineTo(cx, cy - 0.9f * s);
+                path.lineTo(cx + s, cy + 0.1f * s);
+                cv.drawPath(path, p);
+                path.reset();
+                path.moveTo(cx - 0.7f * s, cy - 0.1f * s);
+                path.lineTo(cx - 0.7f * s, cy + 0.9f * s);
+                path.lineTo(cx + 0.7f * s, cy + 0.9f * s);
+                path.lineTo(cx + 0.7f * s, cy - 0.1f * s);
+                cv.drawPath(path, p);
+                break;
+            case 1:
+                cv.drawLine(cx - 0.3f * s, cy + 0.7f * s, cx - 0.3f * s, cy - 0.8f * s, p);
+                cv.drawLine(cx - 0.3f * s, cy - 0.8f * s, cx + 0.8f * s, cy - 1.0f * s, p);
+                cv.drawLine(cx + 0.8f * s, cy - 1.0f * s, cx + 0.8f * s, cy + 0.4f * s, p);
+                p.setStyle(Paint.Style.FILL);
+                cv.drawCircle(cx - 0.6f * s, cy + 0.7f * s, 0.38f * s, p);
+                cv.drawCircle(cx + 0.5f * s, cy + 0.4f * s, 0.38f * s, p);
+                break;
+            case 2:
+                path.reset();
+                path.moveTo(cx - s, cy + 0.35f * s);
+                path.lineTo(cx - 0.75f * s, cy - 0.35f * s);
+                path.quadTo(cx - 0.65f * s, cy - 0.65f * s, cx - 0.3f * s, cy - 0.65f * s);
+                path.lineTo(cx + 0.3f * s, cy - 0.65f * s);
+                path.quadTo(cx + 0.65f * s, cy - 0.65f * s, cx + 0.75f * s, cy - 0.35f * s);
+                path.lineTo(cx + s, cy + 0.35f * s);
+                path.close();
+                cv.drawPath(path, p);
+                p.setStyle(Paint.Style.FILL);
+                cv.drawCircle(cx - 0.5f * s, cy + 0.5f * s, 0.24f * s, p);
+                cv.drawCircle(cx + 0.5f * s, cy + 0.5f * s, 0.24f * s, p);
+                break;
+            case 3:
+                p.setStyle(Paint.Style.FILL);
+                float[] d = {-1f, 0.15f};
+                for (float dx : d) {
+                    for (float dy : d) {
+                        rf.set(cx + dx * s, cy + dy * s, cx + (dx + 0.85f) * s, cy + (dy + 0.85f) * s);
+                        cv.drawRoundRect(rf, 0.22f * s, 0.22f * s, p);
+                    }
+                }
+                break;
+            case 4:
+                path.reset();
+                path.moveTo(cx - 0.8f * s, cy + 0.9f * s);
+                path.lineTo(cx + 0.1f * s, cy - 1.0f * s);
+                path.lineTo(cx + 0.8f * s, cy + 0.9f * s);
+                path.lineTo(cx, cy + 0.45f * s);
+                path.close();
+                cv.drawPath(path, p);
+                break;
+            default:
+                cv.drawCircle(cx, cy, 0.5f * s, p);
+                for (int k = 0; k < 8; k++) {
+                    double a = Math.toRadians(k * 45);
+                    cv.drawLine(cx + (float) Math.cos(a) * 0.78f * s, cy + (float) Math.sin(a) * 0.78f * s,
+                            cx + (float) Math.cos(a) * 1.1f * s, cy + (float) Math.sin(a) * 1.1f * s, p);
+                }
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawModernChrome() {
+        float dxr = -blk(0f, 0.5f) * 16 * u;
+        float dyt = -blk(0f, 0.5f) * 14 * u;
+        // trilho lateral
+        cv.save();
+        cv.translate(dxr, 0);
+        rf.set(X(2.5f), Y(2.5f), X(13.1f), Y(97.5f));
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xF00D1626);
+        cv.drawRoundRect(rf, 4.2f * u, 4.2f * u, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.16f * u);
+        p.setColor(0xFF1F2E49);
+        cv.drawRoundRect(rf, 4.2f * u, 4.2f * u, p);
+        // logo (velocimetro)
+        rf.set(X(7.8f - 2.5f), Y(8.6f - 2.5f), X(7.8f + 2.5f), Y(8.6f + 2.5f));
+        p.setStrokeWidth(0.8f * u);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(0xFF1B2A47);
+        cv.drawArc(rf, 135, 270, false, p);
+        p.setShader(gaugeSweep);
+        cv.drawArc(rf, 135, 200, false, p);
+        p.setShader(null);
+        p.setColor(Color.WHITE);
+        cv.drawLine(X(7.8f), Y(8.6f), X(9.2f), Y(7.7f), p);
+        p.setStyle(Paint.Style.FILL);
+        String[] names = {"In\u00edcio", "M\u00fasica", "Garagem", "Apps", "Navega\u00e7\u00e3o", "Ajustes"};
+        float[] ys = {20.9f, 32.9f, 44.9f, 56.9f, 68.9f, 90.1f};
+        for (int k = 0; k < 6; k++) {
+            boolean act = k == 0;
+            p.setColor(act ? accent : 0xFF121E33);
+            cv.drawCircle(X(7.8f), Y(ys[k]), 3.75f * u, p);
+            icon(k, X(7.8f), Y(ys[k]), 1.6f * u, act ? Color.WHITE : 0xFF9FB0C8);
+            txt(names[k], 7.8f, ys[k] + 6.0f, 1.45f, act ? Color.WHITE : 0xFF7D8DA6, Paint.Align.CENTER, norm);
+            railRect[k].set(X(2.8f), Y(ys[k] - 4.2f), X(12.8f), Y(ys[k] + 7.2f));
+        }
+        cv.restore();
+        // relogio e GPS
+        cv.save();
+        cv.translate(0, dyt);
+        txt(clock, 16.7f, 9.2f, 6.4f, Color.WHITE, Paint.Align.LEFT, bold);
+        txt(date, 17f, 12.4f, 2.1f, MUTED, Paint.Align.LEFT, norm);
+        rf.set(X(146.3f), Y(5.3f), X(175.5f), Y(10.6f));
+        gpsRect.set(rf);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF0F1A2C);
+        cv.drawRoundRect(rf, 2.65f * u, 2.65f * u, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.16f * u);
+        p.setColor(0xFF1F2E49);
+        cv.drawRoundRect(rf, 2.65f * u, 2.65f * u, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(gpsOn ? 0xFF2FD37A : 0xFF8091A8);
+        cv.drawCircle(X(149.5f), Y(7.95f), 0.85f * u, p);
+        txt(gpsOn ? "GPS ativo" : "GPS desligado", 151.6f, 8.6f, 1.95f, 0xFFDCE6F5, Paint.Align.LEFT, bold);
+        txt(gpsText.length() > 22 ? "" : "", 170f, 8.6f, 1.7f, MUTED, Paint.Align.RIGHT, norm);
+        cv.restore();
+    }
+
+    private void drawModernCards(float se) {
+        if (se >= 0.99f) return;
+        // carro
+        cv.save();
+        cv.translate(-se * 70f * u, blk(0.12f, 0.55f) * 22f * u);
+        drawModernCarCard();
+        cv.restore();
+        // velocimetro
+        cv.save();
+        cv.translate(0, blk(0.18f, 0.55f) * 22f * u - se * 70f * u);
+        drawModernSpeedCard();
+        cv.restore();
+        // mapa
+        cv.save();
+        cv.translate(se * 70f * u + blk(0.24f, 0.55f) * 30f * u, 0);
+        drawModernMapCard();
+        cv.restore();
+        // estrada
+        cv.save();
+        cv.translate(0, blk(0.3f, 0.55f) * 22f * u + se * 40f * u);
+        card(16.4f, 57.7f, 106.7f, 20.9f);
+        drawRoad(16.4f, 57.7f, 106.7f, 20.9f);
+        cv.restore();
+        // musica
+        cv.save();
+        cv.translate(0, blk(0.36f, 0.55f) * 22f * u + se * 40f * u);
+        drawModernMusicCard();
+        cv.restore();
+        // atalhos
+        cv.save();
+        cv.translate(0, blk(0.42f, 0.55f) * 22f * u + se * 30f * u);
+        drawModernShortcuts();
+        cv.restore();
+    }
+
+    private void drawModernCarCard() {
+        float x = 16.4f, y = 13.9f, w = 47.3f, h = 41.7f;
+        card(x, y, w, h);
+        carRect.set(X(x), Y(y), X(x + w), Y(y + h));
+        txt(carName, x + 3.3f, y + 4.7f, 2.4f, Color.WHITE, Paint.Align.LEFT, bold);
+        txt("Toque para abrir a garagem", x + 3.3f, y + 7.3f, 1.55f, MUTED, Paint.Align.LEFT, norm);
+        float cxp = x + 3.3f;
+        chip(cxp, y + 9.6f, "RAM " + ramFree + "%");
+        chip(cxp + 10.6f, y + 9.6f, hasAlt ? "ALT " + alt + " m" : "ALT -");
+        chip(cxp + 21.2f, y + 9.6f, heading >= 0 ? "RUMO " + CARD[Math.round(heading / 45f) % 8] : "RUMO -");
+        float ccx = x + w / 2f, ccy = 49.4f;
+        // disco luminoso
+        cv.save();
+        cv.translate(X(ccx), Y(ccy));
+        cv.scale(1f, 0.17f);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(discShader);
+        cv.drawCircle(0, 0, 20.5f * u, p);
+        p.setShader(null);
+        cv.restore();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        rf.set(X(ccx - 19.5f), Y(ccy - 3.3f), X(ccx + 19.5f), Y(ccy + 3.3f));
+        p.setStrokeWidth(0.28f * u);
+        p.setColor((accent & 0x00FFFFFF) | 0xB4000000);
+        cv.drawOval(rf, p);
+        rf.set(X(ccx - 16.5f), Y(ccy - 2.7f), X(ccx + 16.5f), Y(ccy + 2.7f));
+        p.setStrokeWidth(0.2f * u);
+        p.setColor((accent & 0x00FFFFFF) | 0x55000000);
+        cv.drawOval(rf, p);
+        rf.set(X(ccx - 19.5f), Y(ccy - 3.3f), X(ccx + 19.5f), Y(ccy + 3.3f));
+        p.setStrokeWidth(0.5f * u);
+        p.setColor(0xFFFFFFFF);
+        p.setAlpha(190);
+        cv.drawArc(rf, (phase * 70f) % 360f, 60f, false, p);
+        p.setAlpha(255);
+        p.setStyle(Paint.Style.FILL);
+        // carro
+        float ce = outCubic((intro - 0.1f) / 0.7f);
+        if (car != null && ce > 0f) {
+            float wv = 41f * u;
+            float hv = wv * car.getHeight() / car.getWidth();
+            float bob = light ? 0f : (float) Math.sin(phase * 1.3f) * 0.35f * u;
+            float cxx = X(ccx) + (1f - ce) * (-8 * u);
+            float bottom = Y(48.8f) + bob;
+            rf.set(cxx - wv / 2f, bottom - hv, cxx + wv / 2f, bottom);
+            p.setColor(Color.WHITE);
+            p.setAlpha((int) (255 * ce));
+            cv.drawBitmap(car, null, rf, p);
+            if (plateBmp != null && plateQuad != null) {
+                for (int k = 0; k < 4; k++) {
+                    plateDst[2 * k] = rf.left + plateQuad[2 * k] * rf.width();
+                    plateDst[2 * k + 1] = rf.top + plateQuad[2 * k + 1] * rf.height();
+                }
+                if (plateM.setPolyToPoly(plateSrc, 0, plateDst, 0, 4)) cv.drawBitmap(plateBmp, plateM, p);
+            }
+            p.setAlpha(255);
+        }
+        // selo da garagem
+        rf.set(X(x + w - 13.4f), Y(y + 2.6f), X(x + w - 2.6f), Y(y + 6.2f));
+        p.setColor(0xFF121E33);
+        cv.drawRoundRect(rf, 1.8f * u, 1.8f * u, p);
+        icon(2, X(x + w - 10.6f), Y(y + 4.4f), 0.95f * u, accent);
+        txt("Garagem", x + w - 7.2f, y + 5.2f, 1.45f, 0xFFDCE6F5, Paint.Align.CENTER, bold);
+    }
+
+    private void drawModernSpeedCard() {
+        float x = 66.1f, y = 13.9f, w = 57f, h = 41.7f;
+        card(x, y, w, h);
+        float cx = 94.6f, cy = 37.3f, R = 16.4f;
+        rf.set(X(cx - R), Y(cy - R), X(cx + R), Y(cy + R));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(2.7f * u);
+        p.setShader(null);
+        p.setColor(0xFF17243E);
+        cv.drawArc(rf, 135, 270, false, p);
+        float frac = clamp01(dispSpeed / 180f);
+        if (frac > 0.004f) {
+            p.setShader(gaugeSweep);
+            cv.drawArc(rf, 135, 270 * frac, false, p);
+            p.setShader(null);
+        }
+        for (int i = 0; i <= 36; i++) {
+            boolean major = i % 4 == 0;
+            double a = Math.toRadians(135 + i * 7.5);
+            float c = (float) Math.cos(a), sn = (float) Math.sin(a);
+            float r1 = R - 2.9f, r2 = R - (major ? 4.6f : 4.0f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(0.22f * u);
+            p.setStrokeCap(Paint.Cap.BUTT);
+            p.setColor(0xFF34476E);
+            cv.drawLine(X(cx + c * r1), Y(cy + sn * r1), X(cx + c * r2), Y(cy + sn * r2), p);
+            if (major) {
+                txt(String.valueOf(i * 5), cx + c * (R - 7.2f), cy + sn * (R - 7.2f) + 0.55f, 1.45f, MUTED, Paint.Align.CENTER, norm);
+            }
+        }
+        txt(String.valueOf(Math.round(dispSpeed)), cx, cy + 3.2f, 10.3f, Color.WHITE, Paint.Align.CENTER, bold);
+        txt("km/h", cx, cy + 6.6f, 2.0f, MUTED, Paint.Align.CENTER, norm);
+        txt("VIAGEM", x + 3.4f, y + 4.9f, 1.55f, MUTED, Paint.Align.LEFT, norm);
+        txt(String.format(Locale.US, "%.1f", tripKm).replace('.', ',') + " km", x + 3.4f, y + 8.5f, 3.1f, Color.WHITE, Paint.Align.LEFT, bold);
+        txt("M\u00c1XIMA", x + w - 3.4f, y + 4.9f, 1.55f, MUTED, Paint.Align.RIGHT, norm);
+        txt(maxSpeed + " km/h", x + w - 3.4f, y + 8.5f, 3.1f, Color.WHITE, Paint.Align.RIGHT, bold);
+        // botao do modo esportivo
+        float bx1 = 96f, by1 = 48.1f, bx2 = 121.4f, by2 = 53.6f;
+        sportRect.set(X(bx1 - 1f), Y(by1 - 1f), X(bx2 + 1f), Y(by2 + 1f));
+        float pulse = light ? 0.6f : 0.5f + 0.5f * (float) Math.sin(phase * 3f);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFFF2D3D);
+        p.setAlpha((int) (35 + 55 * pulse));
+        rg.set(X(bx1) - 0.7f * u, Y(by1) - 0.7f * u, X(bx2) + 0.7f * u, Y(by2) + 0.7f * u);
+        cv.drawRoundRect(rg, 3.2f * u, 3.2f * u, p);
+        p.setAlpha(255);
+        rf.set(X(bx1), Y(by1), X(bx2), Y(by2));
+        p.setShader(new LinearGradient(X(bx1), 0, X(bx2), 0, 0xFFFF3B4A, 0xFFB5001F, Shader.TileMode.CLAMP));
+        cv.drawRoundRect(rf, 2.75f * u, 2.75f * u, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.2f * u);
+        p.setColor(0x66FFFFFF);
+        cv.drawRoundRect(rf, 2.75f * u, 2.75f * u, p);
+        rg.set(X(bx1 + 1.8f), Y(by2 - 3.7f), X(bx1 + 4.6f), Y(by2 - 0.9f));
+        p.setStrokeWidth(0.45f * u);
+        p.setColor(Color.WHITE);
+        cv.drawArc(rg, 180, 180, false, p);
+        cv.drawLine(X(bx1 + 3.2f), Y(by2 - 2.3f), X(bx1 + 4.1f), Y(by2 - 3.2f), p);
+        p.setStyle(Paint.Style.FILL);
+        txt("MODO ESPORTIVO", bx1 + 4.6f + (bx2 - bx1 - 4.6f) / 2f, (by1 + by2) / 2f + 0.8f, 2.05f, Color.WHITE, Paint.Align.CENTER, bold);
+    }
+
+    private void drawModernMapCard() {
+        float x = 125.4f, y = 13.9f, w = 50.1f, h = 41.7f;
+        card(x, y, w, h);
+        mapRect.set(X(x), Y(y), X(x + w), Y(y + h));
+        cv.save();
+        rf.set(X(x), Y(y), X(x + w), Y(y + h));
+        path.reset();
+        path.addRoundRect(rf, 3.3f * u, 3.3f * u, Path.Direction.CW);
+        cv.clipPath(path);
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF0B1322);
+        cv.drawRect(rf, p);
+        float mcx = X(x + w / 2f), mcy = Y(y + h * 0.62f);
+        float sc = u / 14f;
+        cv.save();
+        cv.translate(mcx, mcy);
+        if (hasFix) cv.rotate(-mapHeadDisp);
+        float step = 120f;
+        float range = 900f;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        int gx0 = (int) Math.floor((curX - range) / step);
+        for (int gi = gx0; gi * step < curX + range; gi++) {
+            float sx = (gi * step - curX) * sc;
+            p.setStrokeWidth((((gi % 3) + 3) % 3 == 0 ? 0.5f : 0.22f) * u);
+            p.setColor(0xFF16233A);
+            cv.drawLine(sx, -range * sc, sx, range * sc, p);
+        }
+        int gy0 = (int) Math.floor((curY - range) / step);
+        for (int gi = gy0; gi * step < curY + range; gi++) {
+            float sy = -(gi * step - curY) * sc;
+            p.setStrokeWidth((((gi % 3) + 3) % 3 == 0 ? 0.5f : 0.22f) * u);
+            p.setColor(0xFF16233A);
+            cv.drawLine(-range * sc, sy, range * sc, sy, p);
+        }
+        if (hasFix && trailN > 1) {
+            path.reset();
+            path.moveTo((trailX[0] - curX) * sc, -(trailY[0] - curY) * sc);
+            for (int i = 1; i < trailN; i++) path.lineTo((trailX[i] - curX) * sc, -(trailY[i] - curY) * sc);
+            path.lineTo(0, 0);
+            p.setStrokeWidth(0.8f * u);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setColor(accent);
+            cv.drawPath(path, p);
+        }
+        cv.restore();
+        // seta do carro
+        p.setStyle(Paint.Style.FILL);
+        p.setColor((accent & 0x00FFFFFF) | 0x30000000);
+        cv.drawCircle(mcx, mcy, 3.6f * u, p);
+        p.setColor(Color.WHITE);
+        path.reset();
+        path.moveTo(mcx, mcy - 2.0f * u);
+        path.lineTo(mcx + 1.3f * u, mcy + 1.6f * u);
+        path.lineTo(mcx, mcy + 0.9f * u);
+        path.lineTo(mcx - 1.3f * u, mcy + 1.6f * u);
+        path.close();
+        cv.drawPath(path, p);
+        cv.restore();
+        txt("Mini mapa", x + 2.6f, y + 4.9f, 1.9f, Color.WHITE, Paint.Align.LEFT, bold);
+        if (!hasFix) txt("Aguardando sinal do GPS...", x + w / 2f, y + 17f, 1.8f, MUTED, Paint.Align.CENTER, norm);
+        // bussola
+        float bx = x + w - 5.1f, by = y + 5.1f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF121E33);
+        cv.drawCircle(X(bx), Y(by), 2.9f * u, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.16f * u);
+        p.setColor(0xFF22304A);
+        cv.drawCircle(X(bx), Y(by), 2.9f * u, p);
+        p.setStyle(Paint.Style.FILL);
+        double na = Math.toRadians(-mapHeadDisp - 90);
+        txt("N", bx + (float) Math.cos(na) * 1.5f, by + (float) Math.sin(na) * 1.5f + 0.55f, 1.5f, Color.WHITE, Paint.Align.CENTER, bold);
+        // faixa inferior
+        rf.set(X(x + 2.6f), Y(y + h - 5.4f), X(x + w - 2.6f), Y(y + h - 1.6f));
+        p.setColor(0xEB0F1A2C);
+        cv.drawRoundRect(rf, 1.9f * u, 1.9f * u, p);
+        String hd = heading >= 0 ? "Rumo " + heading + "\u00b0" : "Rumo -";
+        txt(hd + "   \u2022   toque para abrir a navega\u00e7\u00e3o", x + w / 2f, y + h - 2.9f, 1.55f, 0xFFDCE6F5, Paint.Align.CENTER, norm);
+    }
+
+    private void drawRoad(float x, float y, float w, float h) {
+        cv.save();
+        rf.set(X(x), Y(y), X(x + w), Y(y + h));
+        path.reset();
+        path.addRoundRect(rf, 3.3f * u, 3.3f * u, Path.Direction.CW);
+        cv.clipPath(path);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(skyShader);
+        cv.drawRect(rf, p);
+        p.setShader(null);
+        // estrelas
+        p.setColor(Color.WHITE);
+        for (int i = 0; i < starX.length; i++) {
+            p.setAlpha((int) (255 * starA[i]));
+            cv.drawCircle(X(x + starX[i] * w), Y(y + 0.5f + starY[i] * 6f), 0.09f * u + (i % 3) * 0.03f * u, p);
+        }
+        p.setAlpha(255);
+        float cx = x + w / 2f, hz = y + 5.2f, bot = y + h;
+        // colinas
+        p.setColor(0xFF0A1224);
+        path.reset();
+        path.moveTo(X(x), Y(bot));
+        path.lineTo(X(x), Y(hz + 1.6f));
+        path.lineTo(X(x + 14f), Y(hz + 1.4f));
+        path.lineTo(X(x + 24f), Y(hz - 1.3f));
+        path.lineTo(X(x + 36f), Y(hz - 3.0f));
+        path.lineTo(X(cx - 9f), Y(hz - 0.2f));
+        path.lineTo(X(cx + 9f), Y(hz - 0.2f));
+        path.lineTo(X(x + w - 36f), Y(hz - 3.0f));
+        path.lineTo(X(x + w - 24f), Y(hz - 1.3f));
+        path.lineTo(X(x + w - 14f), Y(hz + 1.4f));
+        path.lineTo(X(x + w), Y(hz + 1.6f));
+        path.lineTo(X(x + w), Y(bot));
+        path.close();
+        cv.drawPath(path, p);
+        // pista
+        p.setShader(roadShader);
+        path.reset();
+        path.moveTo(X(cx - 3.4f), Y(hz));
+        path.lineTo(X(cx + 3.4f), Y(hz));
+        path.lineTo(X(cx + 32f), Y(bot));
+        path.lineTo(X(cx - 32f), Y(bot));
+        path.close();
+        cv.drawPath(path, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0.6f * u);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor((accent & 0x00FFFFFF) | 0x8C000000);
+        cv.drawLine(X(cx - 3.4f), Y(hz), X(cx - 32f), Y(bot), p);
+        cv.drawLine(X(cx + 3.4f), Y(hz), X(cx + 32f), Y(bot), p);
+        p.setStyle(Paint.Style.FILL);
+        // faixas e refletores em movimento
+        int n = 8;
+        for (int k = 0; k < n; k++) {
+            float t0 = (k + roadOff) / n;
+            float t1 = t0 + 0.055f;
+            float ya = hz + (bot - hz) * t0 * t0, yb = hz + (bot - hz) * Math.min(1f, t1) * Math.min(1f, t1);
+            float wa = 0.12f + 0.75f * t0, wb = 0.12f + 0.75f * Math.min(1f, t1);
+            p.setColor(0xFFDCE6F5);
+            p.setAlpha((int) (60 + 195 * Math.min(1f, t0 * 1.6f)));
+            path.reset();
+            path.moveTo(X(cx - wa), Y(ya));
+            path.lineTo(X(cx + wa), Y(ya));
+            path.lineTo(X(cx + wb), Y(yb));
+            path.lineTo(X(cx - wb), Y(yb));
+            path.close();
+            cv.drawPath(path, p);
+            float tt = (k + roadOff + 0.5f) / n;
+            if (tt < 1f) {
+                float yy = hz + (bot - hz) * tt * tt;
+                float off = 3.4f + (32f - 3.4f) * tt + 1.0f + 2.6f * tt;
+                p.setColor(accent);
+                p.setAlpha((int) (60 + 195 * Math.min(1f, tt * 1.4f)));
+                cv.drawCircle(X(cx - off), Y(yy), (0.1f + 0.45f * tt) * u, p);
+                cv.drawCircle(X(cx + off), Y(yy), (0.1f + 0.45f * tt) * u, p);
+            }
+        }
+        p.setAlpha(255);
+        // carro visto de tras
+        float sway = light ? 0f : (float) Math.sin(phase * 0.8f) * 1.4f;
+        float k = 0.108f * u;
+        cv.save();
+        cv.translate(X(cx - 5.4f + sway), Y(bot - 9.6f));
+        cv.scale(k, k);
+        p.setColor(0x66000000);
+        rf.set(-4f, 50f, 104f, 62f);
+        cv.drawOval(rf, p);
+        p.setColor(0xFF1B2436);
+        rf.set(5f, 28f, 95f, 52f);
+        cv.drawRoundRect(rf, 9f, 9f, p);
+        p.setColor(0xFF141B2B);
+        path.reset();
+        path.moveTo(20f, 28f);
+        path.lineTo(30f, 6f);
+        path.lineTo(70f, 6f);
+        path.lineTo(80f, 28f);
+        path.close();
+        cv.drawPath(path, p);
+        p.setColor(0xFF070B14);
+        path.reset();
+        path.moveTo(26f, 26f);
+        path.lineTo(33f, 11f);
+        path.lineTo(67f, 11f);
+        path.lineTo(74f, 26f);
+        path.close();
+        cv.drawPath(path, p);
+        p.setColor(0x55FF2D3D);
+        rf.set(3f, 30f, 36f, 44f);
+        cv.drawRoundRect(rf, 6f, 6f, p);
+        rf.set(64f, 30f, 97f, 44f);
+        cv.drawRoundRect(rf, 6f, 6f, p);
+        p.setColor(0xFFFF2D3D);
+        rf.set(8f, 33f, 32f, 40f);
+        cv.drawRoundRect(rf, 3f, 3f, p);
+        rf.set(68f, 33f, 92f, 40f);
+        cv.drawRoundRect(rf, 3f, 3f, p);
+        p.setColor(0xFFEEEEEE);
+        rf.set(40f, 40f, 60f, 48f);
+        cv.drawRoundRect(rf, 1.5f, 1.5f, p);
+        p.setColor(0xFF05080C);
+        rf.set(12f, 50f, 28f, 58f);
+        cv.drawRoundRect(rf, 2f, 2f, p);
+        rf.set(72f, 50f, 88f, 58f);
+        cv.drawRoundRect(rf, 2f, 2f, p);
+        cv.restore();
+        cv.restore();
+        txt("Estrada", x + 2.6f, y + 4.9f, 2.0f, Color.WHITE, Paint.Align.LEFT, bold);
+        txt("anima\u00e7\u00e3o sem fim, segue a sua velocidade", x + 2.6f, y + 7.4f, 1.45f, MUTED, Paint.Align.LEFT, norm);
+    }
+
+    private void drawModernMusicCard() {
+        float x = 125.4f, y = 57.7f, w = 50.1f, h = 20.9f;
+        card(x, y, w, h);
+        miniRect.set(X(x), Y(y), X(x + w), Y(y + h));
+        rf.set(X(128.2f), Y(60.5f), X(143.5f), Y(75.8f));
+        if (nowArt != null) {
+            cv.save();
+            path.reset();
+            path.addRoundRect(rf, 2.4f * u, 2.4f * u, Path.Direction.CW);
+            cv.clipPath(path);
+            p.setColor(Color.WHITE);
+            cv.drawBitmap(nowArt, null, rf, p);
+            cv.restore();
+        } else {
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
+            p.setColor(mix(accent, 0xFF0B1220, 0.55f));
+            cv.drawRoundRect(rf, 2.4f * u, 2.4f * u, p);
+            p.setColor((Color.WHITE & 0x00FFFFFF) | 0x33000000);
+            cv.drawCircle(rf.centerX(), rf.centerY(), 3.7f * u, p);
+            p.setColor(Color.WHITE);
+            cv.drawCircle(rf.centerX(), rf.centerY(), 1.25f * u, p);
+        }
+        txt(fit(nowTitle, 2.2f, bold, 27), 145.7f, 64.4f, 2.2f, Color.WHITE, Paint.Align.LEFT, bold);
+        txt(fit(nowArtist, 1.7f, norm, 27), 145.7f, 67.2f, 1.7f, MUTED, Paint.Align.LEFT, norm);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        rf.set(X(145.7f), Y(69.1f), X(172.2f), Y(69.95f));
+        p.setColor(0xFF22304A);
+        cv.drawRoundRect(rf, 0.43f * u, 0.43f * u, p);
+        float fx = X(145.7f) + (X(172.2f) - X(145.7f)) * clamp01(nowProgress);
+        rf.set(X(145.7f), Y(69.1f), fx, Y(69.95f));
+        p.setColor(accent);
+        cv.drawRoundRect(rf, 0.43f * u, 0.43f * u, p);
+        p.setColor(Color.WHITE);
+        cv.drawCircle(fx, Y(69.5f), 0.95f * u, p);
+        float cy = 73.8f;
+        float[] cxs = {148.5f, 158.9f, 169.4f};
+        float[] rs = {1.95f, 2.65f, 1.95f};
+        for (int i = 0; i < 3; i++) {
+            p.setColor(i == 1 ? accent : 0xFF121E33);
+            cv.drawCircle(X(cxs[i]), Y(cy), rs[i] * u, p);
+        }
+        glyph(0, cxs[0], cy, rs[0]);
+        glyph(nowPlaying ? 3 : 2, cxs[1], cy, rs[1]);
+        glyph(1, cxs[2], cy, rs[2]);
+        prevRect.set(X(cxs[0] - 3f), Y(70.5f), X(cxs[0] + 3f), Y(77.5f));
+        playRect.set(X(cxs[1] - 3.4f), Y(70.5f), X(cxs[1] + 3.4f), Y(77.5f));
+        nextRect.set(X(cxs[2] - 3f), Y(70.5f), X(cxs[2] + 3f), Y(77.5f));
+    }
+
+    private void drawModernShortcuts() {
+        float y1 = 81.1f, h = 13.9f, tw = 24.9f, gap = 1.95f, x0 = 16.4f;
+        for (int i = 0; i <= SLOTS; i++) {
+            float x = x0 + i * (tw + gap);
+            slotRect[i].set(X(x), Y(y1), X(x + tw), Y(y1 + h));
+            float press = i == pressIdx ? pressAmt : 0f;
+            cv.save();
+            if (press > 0f) {
+                float sc = 1f - 0.05f * press;
+                cv.scale(sc, sc, X(x + tw / 2f), Y(y1 + h / 2f));
+            }
+            rf.set(X(x), Y(y1), X(x + tw), Y(y1 + h));
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(press > 0f ? mix(0xFFFFFFFF, 0xFF0F1A2C, 0.12f * press) : 0xE00F1A2C);
+            cv.drawRoundRect(rf, 3.3f * u, 3.3f * u, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(0.16f * u);
+            p.setColor(i == SLOTS ? accent : 0xFF1F2E49);
+            cv.drawRoundRect(rf, 3.3f * u, 3.3f * u, p);
+            p.setStyle(Paint.Style.FILL);
+            float icx = x + tw / 2f, icy = y1 + 5.4f;
+            if (i == SLOTS) {
+                icon(3, X(icx), Y(icy), 1.9f * u, accent);
+                txt("Todos os apps", icx, y1 + 11.4f, 1.95f, 0xFFDCE6F5, Paint.Align.CENTER, bold);
+            } else if (icons[i] != null) {
+                icons[i].setBounds((int) X(icx - 3.1f), (int) Y(icy - 3.1f), (int) X(icx + 3.1f), (int) Y(icy + 3.1f));
+                icons[i].draw(cv);
+                txt(fit(labels[i], 1.95f, bold, tw - 3f), icx, y1 + 11.4f, 1.95f, 0xFFDCE6F5, Paint.Align.CENTER, bold);
+            } else {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(0.28f * u);
+                p.setColor(0xFF2A3C5F);
+                cv.drawCircle(X(icx), Y(icy), 2.7f * u, p);
+                p.setStyle(Paint.Style.FILL);
+                txt("+", icx, icy + 1.3f, 3.6f, MUTED, Paint.Align.CENTER, norm);
+                txt("+ Atalho", icx, y1 + 11.4f, 1.95f, MUTED, Paint.Align.CENTER, bold);
+            }
+            cv.restore();
+        }
+    }
+
     // ---------- toque ----------
     private int hitSlot(float x, float y) {
         for (int i = 0; i <= SLOTS; i++) {
@@ -939,6 +1644,22 @@ class HomeView extends View {
             return;
         }
         if (listener == null) return;
+        if (layout == 1) {
+            for (int k = 0; k < 6; k++) {
+                if (railRect[k].contains(x, y)) {
+                    if (k == 1) listener.onMusic();
+                    else if (k == 2) listener.onCar();
+                    else if (k == 3) listener.onApps();
+                    else if (k == 4) listener.onNav();
+                    else if (k == 5) listener.onSettings();
+                    return;
+                }
+            }
+            if (!sport && mapRect.contains(x, y)) {
+                listener.onNav();
+                return;
+            }
+        }
         int i = hitSlot(x, y);
         if (i >= 0 && i < SLOTS) listener.onShortcut(i, false);
         else if (i == SLOTS) listener.onApps();
