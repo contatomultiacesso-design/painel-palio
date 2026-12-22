@@ -26,6 +26,8 @@ import java.util.Random;
 /** Tela inicial desenhada em um unico View (leve para centrais com pouca RAM), com animacoes e modo esportivo. */
 class HomeView extends View {
 
+    private final android.graphics.RectF switchRect = new android.graphics.RectF();
+
     interface Listener {
         void onShortcut(int index, boolean longPress);
         void onApps();
@@ -40,6 +42,7 @@ class HomeView extends View {
         void onRev(boolean down);
         void onEngineProfile();
         void onNav();
+        void onToggleLayout();
     }
 
     static final int SLOTS = 5;
@@ -102,6 +105,15 @@ class HomeView extends View {
     private boolean pressing, running, active = true, windowVisible = true;
     private long lastTick;
 
+    private boolean weak;
+
+    private void detectWeak() {
+        android.app.ActivityManager am = (android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mi);
+        weak = mi.totalMem < 3L * 1024 * 1024 * 1024;
+    }
+
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
@@ -118,7 +130,7 @@ class HomeView extends View {
             }
             if (moving || idle) {
                 running = true;
-                postDelayed(this, moving ? 20 : (layout == 1 ? 40 : 50));
+                postDelayed(this, weak ? (moving ? 33 : 80) : (moving ? 20 : (layout == 1 ? 40 : 50)));
             }
         }
     };
@@ -139,6 +151,7 @@ class HomeView extends View {
         super(c);
         for (int i = 0; i < slotRect.length; i++) slotRect[i] = new RectF();
         for (int i = 0; i < railRect.length; i++) railRect[i] = new RectF();
+        detectWeak();
         for (int i = 0; i < starX.length; i++) {
             starX[i] = rnd.nextFloat();
             starY[i] = rnd.nextFloat() * 0.5f;
@@ -732,6 +745,9 @@ class HomeView extends View {
         button(3, 3, 27, 12, gpsOn ? "Desativar GPS" : "Ativar GPS", false);
         txt(gpsText, 3, 16, 2.1f, MUTED, Paint.Align.LEFT, norm);
 
+        switchRect.set(X(108), Y(3), X(122), Y(12));
+        button(108, 3, 122, 12, "\u21c4 Visual", false);
+
         setRect.set(X(152), Y(3), X(175), Y(12));
         button(152, 3, 175, 12, "Ajustes", false);
         cv.restore();
@@ -1093,6 +1109,11 @@ class HomeView extends View {
         cv.drawCircle(X(149.5f), Y(7.95f), 0.85f * u, p);
         txt(gpsOn ? "GPS ativo" : "GPS desligado", 151.6f, 8.6f, 1.95f, 0xFFDCE6F5, Paint.Align.LEFT, bold);
         txt(gpsText.length() > 22 ? "" : "", 170f, 8.6f, 1.7f, MUTED, Paint.Align.RIGHT, norm);
+        switchRect.set(X(116), Y(5.3f), X(143), Y(10.6f));
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(accent);
+        cv.drawRoundRect(switchRect, 2.65f * u, 2.65f * u, p);
+        txt("\u21c4 Cl\u00e1ssica", 129.5f, 8.6f, 1.95f, Color.WHITE, Paint.Align.CENTER, bold);
         cv.restore();
     }
 
@@ -1644,6 +1665,10 @@ class HomeView extends View {
             return;
         }
         if (listener == null) return;
+        if (!sport && switchRect.contains(x, y)) {
+            listener.onToggleLayout();
+            return;
+        }
         if (layout == 1) {
             for (int k = 0; k < 6; k++) {
                 if (railRect[k].contains(x, y)) {

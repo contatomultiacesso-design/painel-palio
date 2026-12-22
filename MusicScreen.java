@@ -94,7 +94,8 @@ class MusicScreen extends FrameLayout implements Player.Listener {
     private TextView pill(Context c, String s) {
         TextView t = tv(c, s, 14, Color.WHITE, true);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(16), dp(9), dp(16), dp(9));
+        int pv = getResources().getConfiguration().screenHeightDp < 520 ? 5 : 9;
+        t.setPadding(dp(16), dp(pv), dp(16), dp(pv));
         t.setBackgroundDrawable(round(0xFF142033, 20, 0xFF22304A));
         return t;
     }
@@ -156,20 +157,24 @@ class MusicScreen extends FrameLayout implements Player.Listener {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(18), dp(16), dp(18), dp(14));
+        card.setPadding(dp(14), dp(8), dp(14), dp(8));
         card.setBackgroundDrawable(round(0x14FFFFFF, 24, 0x22FFFFFF));
         LinearLayout.LayoutParams cardLp = lp(0, ViewGroup.LayoutParams.MATCH_PARENT);
         cardLp.weight = 0.9f;
         body.addView(card, cardLp);
 
         artView = new RoundImageView(c, dp(22));
-        card.addView(artView, lp(dp(190), dp(190)));
+        artView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams al = lp(ViewGroup.LayoutParams.MATCH_PARENT, 0);
+        al.weight = 1f;
+        card.addView(artView, al);
+        final boolean compact = getResources().getConfiguration().screenHeightDp < 520;
         title = tv(c, "Nenhuma m\u00fasica", 21, Color.WHITE, true);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tl = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tl.topMargin = dp(12);
+        tl.topMargin = dp(4);
         card.addView(title, tl);
         artist = tv(c, "", 15, MUTED, false);
         artist.setSingleLine(true);
@@ -199,7 +204,7 @@ class MusicScreen extends FrameLayout implements Player.Listener {
         sr.addView(seek, sl);
         sr.addView(tdur);
         LinearLayout.LayoutParams srl = lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        srl.topMargin = dp(6);
+        srl.topMargin = 0;
         card.addView(sr, srl);
 
         LinearLayout ctl = new LinearLayout(c);
@@ -207,9 +212,9 @@ class MusicScreen extends FrameLayout implements Player.Listener {
         btnPrev = new IconButton(c, IconButton.PREV);
         btnPlay = new IconButton(c, IconButton.PLAY);
         btnNext = new IconButton(c, IconButton.NEXT);
-        LinearLayout.LayoutParams small = lp(dp(52), dp(52));
+        LinearLayout.LayoutParams small = lp(dp(compact ? 44 : 52), dp(compact ? 44 : 52));
         small.setMargins(dp(8), 0, dp(8), 0);
-        LinearLayout.LayoutParams big = lp(dp(68), dp(68));
+        LinearLayout.LayoutParams big = lp(dp(compact ? 52 : 68), dp(compact ? 52 : 68));
         big.setMargins(dp(8), 0, dp(8), 0);
         ctl.addView(btnPrev, small);
         ctl.addView(btnPlay, big);
@@ -257,7 +262,7 @@ class MusicScreen extends FrameLayout implements Player.Listener {
         rp.leftMargin = dp(8);
         pills.addView(repBtn, rp);
         LinearLayout.LayoutParams pl2 = lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pl2.topMargin = dp(8);
+        pl2.topMargin = dp(4);
         card.addView(pills, pl2);
 
         // lado direito: abas + lista

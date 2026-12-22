@@ -55,7 +55,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-public class MainActivity extends Activity implements HomeView.Listener, LocationListener, MusicScreen.Host, GarageScreen.Host, PlateEditScreen.Host {
+public class MainActivity extends Activity implements HomeView.Listener, LocationListener, MusicScreen.Host, GarageScreen.Host, PlateEditScreen.Host, SpinScreen.Host {
+    private static final int REQ_SPIN = 4360;
+    private SpinScreen spin;
 
     private static final int REQ_PERM = 10;
     private static final int REQ_IMG = 20;
@@ -206,7 +208,15 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         plateEdit.setVisibility(View.GONE);
         root.addView(plateEdit, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        spin = new SpinScreen(this, this);
+        spin.setVisibility(View.GONE);
+        root.addView(spin, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        if (!prefs.getBoolean("layoutChosen", false)) {
+            prefs.edit().putBoolean("layoutChosen", true).apply();
+            chooseLayout();
+        }
 
         player.addListener(playerListener);
         mediaRx = new BroadcastReceiver() {
@@ -290,7 +300,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
 
     @Override
     public void onBackPressed() {
-        if (plateEdit.getVisibility() == View.VISIBLE) hideOverlay(plateEdit);
+        if (spin.getVisibility() == View.VISIBLE) onSpinClose();
+        else if (plateEdit.getVisibility() == View.VISIBLE) hideOverlay(plateEdit);
         else if (garageScreen.getVisibility() == View.VISIBLE) closeGarage();
         else if (music.getVisibility() == View.VISIBLE) closeMusic();
         else if (drawer.getVisibility() == View.VISIBLE) closeDrawer();
@@ -468,6 +479,113 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         home.refresh();
     }
 
+    @Override
+    public void onToggleLayout() {
+        int l = prefs.getInt("layout", 1) == 1 ? 0 : 1;
+        prefs.edit().putInt("layout", l).apply();
+        home.setLayout(l);
+    }
+
+    private File spinDir() {
+        File d = new File(getFilesDir(), "spin/" + activeId());
+        d.mkdirs();
+        return d;
+    }
+
+    @Override
+    public void onGarageSpin() {
+        showOverlay(spin);
+        spin.restartAuto();
+        spin.load(spinDir());
+    }
+
+    @Override
+    public void onSpinClose() {
+        spin.release();
+        hideOverlay(spin);
+    }
+
+    @Override
+    public void onSpinPick() {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.setType("image/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(i, REQ_SPIN);
+        } catch (Exception e) {
+            toast("A central n\u00e3o tem seletor de arquivos");
+        }
+    }
+
+    private void importSpin(Intent data) {
+        final List<Uri> uris = new java.util.ArrayList<Uri>();
+        if (data.getClipData() != null) {
+            for (int k = 0; k < data.getClipData().getItemCount() && k < 36; k++)
+                uris.add(data.getClipData().getItemAt(k).getUri());
+        }
+        if (uris.size() < 8) {
+            toast("Escolha pelo menos 8 fotos de uma vez");
+            return;
+        }
+        // ordem pelo nome do arquivo = ordem em que as fotos foram tiradas
+        java.util.Collections.sort(uris, new java.util.Comparator<Uri>() {
+            public int compare(Uri a, Uri b) {
+                return nameOf(a).compareTo(nameOf(b));
+            }
+        });
+        toast("Preparando as fotos...");
+        final File dir = spinDir();
+        new Thread(new Runnable() {
+            public void run() {
+                File[] old = dir.listFiles();
+                if (old != null) for (File f : old) f.delete();
+                for (int k = 0; k < uris.size(); k++) {
+                    try {
+                        BitmapFactory.Options o = new BitmapFactory.Options();
+                        o.inJustDecodeBounds = true;
+                        InputStream in = getContentResolver().openInputStream(uris.get(k));
+                        BitmapFactory.decodeStream(in, null, o);
+                        in.close();
+                        int s = 1;
+                        while (o.outWidth / s > 1000) s *= 2;
+                        BitmapFactory.Options o2 = new BitmapFactory.Options();
+                        o2.inSampleSize = s;
+                        in = getContentResolver().openInputStream(uris.get(k));
+                        Bitmap b = BitmapFactory.decodeStream(in, null, o2);
+                        in.close();
+                        FileOutputStream fo = new FileOutputStream(new File(dir, String.format("%02d.jpg", k)));
+                        b.compress(Bitmap.CompressFormat.JPEG, 85, fo);
+                        fo.close();
+                        b.recycle();
+                    } catch (Exception ignored) {
+                    }
+                }
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (spin.getVisibility() == View.VISIBLE) {
+                            spin.restartAuto();
+                            spin.load(dir);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String nameOf(Uri u) {
+        try {
+            android.database.Cursor c = getContentResolver().query(u,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+            try {
+                if (c.moveToFirst()) return c.getString(0);
+            } finally {
+                c.close();
+            }
+        } catch (Exception ignored) {
+        }
+        return u.toString();
+    }
+
     private void chooseLayout() {
         final int cur = prefs.getInt("layout", 1);
         String[] opts = {"Moderna: menu lateral, mini mapa e estrada animada", "Cl\u00e1ssica: o painel anterior"};
@@ -583,6 +701,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_SPIN && res == RESULT_OK && data != null) importSpin(data);
         if (req == REQ_IMG && res == RESULT_OK && data != null && data.getData() != null) importCar(data.getData());
     }
 
@@ -903,7 +1022,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     private void afterOverlay() {
         if (drawer.getVisibility() != View.VISIBLE && music.getVisibility() != View.VISIBLE
                 && garageScreen.getVisibility() != View.VISIBLE
-                && plateEdit.getVisibility() != View.VISIBLE) home.setActive(true);
+                && plateEdit.getVisibility() != View.VISIBLE
+                && spin.getVisibility() != View.VISIBLE) home.setActive(true);
     }
 
     @Override

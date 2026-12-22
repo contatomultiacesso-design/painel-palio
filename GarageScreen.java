@@ -34,6 +34,7 @@ class GarageScreen extends FrameLayout {
         void onGarageClose();
         void onGarageSelect(String id);
         void onGarageAdd();
+        void onGarageSpin();
         void onGarageEdit(String id);
         String activeId();
     }
@@ -78,6 +79,15 @@ class GarageScreen extends FrameLayout {
         title.setTextSize(22);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button spin = new Button(c);
+        spin.setText("Giro 360");
+        spin.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                host.onGarageSpin();
+            }
+        });
+        head.addView(spin);
         Button close = new Button(c);
         close.setText("Fechar");
         close.setOnClickListener(new View.OnClickListener() {
