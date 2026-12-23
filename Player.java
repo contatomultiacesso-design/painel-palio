@@ -61,6 +61,35 @@ final class Player implements MediaPlayer.OnCompletionListener, MediaPlayer.OnEr
             session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
             session.setCallback(new MediaSession.Callback() {
                 @Override
+                public void onPlayFromMediaId(String id, android.os.Bundle extras) {
+                    int cut = id.lastIndexOf('\n');
+                    if (cut < 0) return;
+                    List<Track> q = filter(library, id.substring(0, cut));
+                    for (int k = 0; k < q.size(); k++) {
+                        if (q.get(k).uri.equals(id.substring(cut + 1))) {
+                            setQueue(q, k);
+                            return;
+                        }
+                    }
+                }
+
+                @Override
+                public void onPlayFromSearch(String query, android.os.Bundle extras) {
+                    String s = query == null ? "" : query.toLowerCase();
+                    for (Track t : library) {
+                        if ((t.title + " " + t.artist).toLowerCase().contains(s)) {
+                            setQueue(library, library.indexOf(t));
+                            return;
+                        }
+                    }
+                }
+
+                @Override
+                public void onSeekTo(long pos) {
+                    seekTo((int) pos);
+                }
+
+                @Override
                 public void onPlay() {
                     if (!playing) toggle();
                 }
@@ -83,6 +112,19 @@ final class Player implements MediaPlayer.OnCompletionListener, MediaPlayer.OnEr
         } catch (Exception e) {
             session = null;
         }
+    }
+
+    MediaSession.Token token() {
+        return session == null ? null : session.getSessionToken();
+    }
+
+    /** lista escolhida no carro: "all", "f:pasta" ou "a:artista" */
+    static List<Track> filter(List<Track> lib, String id) {
+        List<Track> out = new ArrayList<Track>();
+        for (Track t : lib) {
+            if (id.equals("all") || id.equals("f:" + t.folder) || id.equals("a:" + t.artist)) out.add(t);
+        }
+        return out;
     }
 
     void addListener(Listener l) {
@@ -305,7 +347,9 @@ final class Player implements MediaPlayer.OnCompletionListener, MediaPlayer.OnEr
         if (session == null) return;
         try {
             long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
-                    | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+                    | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                    | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
+                    | PlaybackState.ACTION_PLAY_FROM_SEARCH;
             session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
                     .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position(), 1f)
                     .build());
@@ -314,7 +358,8 @@ final class Player implements MediaPlayer.OnCompletionListener, MediaPlayer.OnEr
                 session.setMetadata(new MediaMetadata.Builder()
                         .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
                         .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
-                        .putLong(MediaMetadata.METADATA_KEY_DURATION, duration()).build());
+                        .putLong(MediaMetadata.METADATA_KEY_DURATION, duration())
+                        .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art).build());
             }
             session.setActive(true);
         } catch (Exception ignored) {
@@ -332,6 +377,7 @@ final class Player implements MediaPlayer.OnCompletionListener, MediaPlayer.OnEr
                     public void run() {
                         if (current() == t) {
                             art = b;
+                            updateSession();
                             fire();
                         }
                     }

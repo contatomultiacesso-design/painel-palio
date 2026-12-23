@@ -42,6 +42,7 @@ class HomeView extends View {
         void onRev(boolean down);
         void onEngineProfile();
         void onNav();
+        void onMapBounds();
         void onToggleLayout();
     }
 
@@ -186,6 +187,31 @@ class HomeView extends View {
     void setLight(boolean l) {
         light = l;
         wake();
+    }
+
+    private boolean lastMapOn;
+    private int lastMapW;
+
+    /** quadro do mapa na interface Moderna; null quando nao deve aparecer */
+    android.graphics.Rect mapBounds() {
+        if (layout != 1 || sport || mapRect.isEmpty()) return null;
+        android.graphics.Rect r = new android.graphics.Rect();
+        mapRect.round(r);
+        return r;
+    }
+
+    private void checkMap() {
+        boolean on = mapBounds() != null;
+        int w = (int) mapRect.width();
+        if (on != lastMapOn || w != lastMapW) {
+            lastMapOn = on;
+            lastMapW = w;
+            post(new Runnable() {
+                public void run() {
+                    if (listener != null) listener.onMapBounds();
+                }
+            });
+        }
     }
 
     void setSport(boolean on) {
@@ -394,6 +420,11 @@ class HomeView extends View {
     // ---------- desenho ----------
     @Override
     protected void onDraw(Canvas c) {
+        post(new Runnable() {
+            public void run() {
+                checkMap();
+            }
+        });
         cv = c;
         c.drawRect(0, 0, getWidth(), getHeight(), bg);
         float se = sportE();

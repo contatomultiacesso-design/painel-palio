@@ -55,7 +55,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-public class MainActivity extends Activity implements HomeView.Listener, LocationListener, MusicScreen.Host, GarageScreen.Host, PlateEditScreen.Host, SpinScreen.Host {
+public class MainActivity extends Activity implements HomeView.Listener, LocationListener, MusicScreen.Host, GarageScreen.Host, PlateEditScreen.Host, SpinScreen.Host, MapPanel.Host {
+    private MapPanel mapPanel;
     private static final int REQ_SPIN = 4360;
     private SpinScreen spin;
 
@@ -186,6 +187,11 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         home.engineName = EngineSynth.NAMES[engineProfile];
         root.addView(home, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (MapPanel.supported(this)) {
+            mapPanel = new MapPanel(this, this);
+            mapPanel.setVisibility(View.GONE);
+            root.addView(mapPanel, new FrameLayout.LayoutParams(1, 1));
+        }
         buildDrawer();
         music = new MusicScreen(this, player, this);
         music.setVisibility(View.GONE);
@@ -251,6 +257,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (mapPanel != null) mapPanel.resume();
         updateEngine();
         refreshShortcuts();
         handler.removeCallbacks(tick);
@@ -269,6 +276,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (mapPanel != null) mapPanel.pause();
         updateEngine();
         handler.removeCallbacks(tick);
         handler.removeCallbacks(progress);
@@ -278,6 +286,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (mapPanel != null) mapPanel.destroy();
         handler.removeCallbacksAndMessages(null);
         player.removeListener(playerListener);
         engine.stop();
@@ -300,7 +309,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
 
     @Override
     public void onBackPressed() {
-        if (spin.getVisibility() == View.VISIBLE) onSpinClose();
+        if (mapPanel != null && mapPanel.isExpanded()) mapPanel.setExpanded(false);
+        else if (spin.getVisibility() == View.VISIBLE) onSpinClose();
         else if (plateEdit.getVisibility() == View.VISIBLE) hideOverlay(plateEdit);
         else if (garageScreen.getVisibility() == View.VISIBLE) closeGarage();
         else if (music.getVisibility() == View.VISIBLE) closeMusic();
@@ -484,6 +494,45 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         int l = prefs.getInt("layout", 1) == 1 ? 0 : 1;
         prefs.edit().putInt("layout", l).apply();
         home.setLayout(l);
+    }
+
+    @Override
+    public void onMapBounds() {
+        if (mapPanel == null || mapPanel.isExpanded()) return;
+        android.graphics.Rect r = home.mapBounds();
+        if (r == null) {
+            mapPanel.setVisibility(View.GONE);
+            return;
+        }
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(r.width(), r.height());
+        p.leftMargin = r.left;
+        p.topMargin = r.top;
+        mapPanel.setLayoutParams(p);
+        mapPanel.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    public void onMapExpand(boolean expanded) {
+        if (expanded) mapPanel.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+        else onMapBounds();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (mapPanel != null) mapPanel.start();
+    }
+
+    @Override
+    protected void onStop() {
+        if (mapPanel != null) mapPanel.stop();
+        super.onStop();
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        if (mapPanel != null) mapPanel.lowMemory();
     }
 
     private File spinDir() {
@@ -857,6 +906,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         engine.setGpsSpeed(s);
         home.onFix(loc.getLatitude(), loc.getLongitude(), loc.hasBearing() ? loc.getBearing() : -1f, s);
         home.speed = s;
+        if (mapPanel != null) mapPanel.onFix(loc.getLatitude(), loc.getLongitude(), loc.hasBearing() && s > 0 ? loc.getBearing() : -1f);
         if (s > maxSpeed) maxSpeed = s;
         if (s > 0) {
             sumSpeed += s;

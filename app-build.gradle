@@ -9,9 +9,10 @@ android {
     defaultConfig {
         applicationId 'br.com.painel.casa'
         minSdk 21
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
         targetSdk 34
-        versionCode 10
-        versionName '10.0'
+        versionCode 12
+        versionName '12.0'
     }
 
     signingConfigs {
@@ -33,4 +34,13 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+// arquivo que avisa o Android Auto que este e um app de musica
+def xmlDir = file('src/main/res/xml')
+xmlDir.mkdirs()
+new File(xmlDir, 'automotive_app_desc.xml').text = '<automotiveApp><uses name="media"/></automotiveApp>'
+
+dependencies {
+    implementation 'org.maplibre.gl:android-sdk-opengl:11.12.1'
 }
