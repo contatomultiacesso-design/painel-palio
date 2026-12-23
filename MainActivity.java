@@ -1201,14 +1201,95 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 "Perfil do motor: " + EngineSynth.NAMES[engineProfile],
                 "Interface do painel: " + (prefs.getInt("layout", 1) == 1 ? "Moderna" : "Cl\u00e1ssica"),
                 "Sobre"};
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Ajustes")
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
+        showSettingsPanel(items);
+    }
+
+    private android.graphics.drawable.GradientDrawable box(int color, int radius, int stroke) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(px(radius));
+        if (stroke != 0) g.setStroke(px(1), stroke);
+        return g;
+    }
+
+    private int px(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private TextView label(String s, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        return t;
+    }
+
+    /** painel de ajustes em cartoes, agrupados por assunto */
+    private void showSettingsPanel(String[] items) {
+        final android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(0xFF070B14);
+        page.setPadding(px(20), px(12), px(20), px(12));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        head.addView(label("Ajustes", 24, 0xFFFFFFFF), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView close = label("\u2715", 20, 0xFFFFFFFF);
+        close.setGravity(android.view.Gravity.CENTER);
+        close.setBackground(box(0xFF172238, 24, 0));
+        close.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        head.addView(close, new LinearLayout.LayoutParams(px(48), px(48)));
+        page.addView(head);
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        String[] groups = {"Apar\u00eancia", "Carro e placa", "Som e motor", "Sistema"};
+        int[][] ids = {{0, 16, 8}, {3, 4, 12, 13, 14}, {9, 10, 15, 11}, {1, 2, 7, 5, 6, 17}};
+        for (int g = 0; g < groups.length; g++) {
+            TextView title = label(groups[g], 14, 0xFF6FA8FF);
+            title.setPadding(px(6), px(12), 0, px(4));
+            list.addView(title);
+            LinearLayout row = null;
+            for (int k = 0; k < ids[g].length; k++) {
+                if (k % 3 == 0) {
+                    row = new LinearLayout(this);
+                    row.setWeightSum(3);
+                    list.addView(row);
+                }
+                final int which = ids[g][k];
+                String[] part = items[which].split(": | \\(agora: ", 2);
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                card.setPadding(px(14), px(8), px(14), px(8));
+                card.setBackground(box(0xFF121B2E, 16, 0xFF25334F));
+                card.addView(label(part[0], 15, 0xFFFFFFFF));
+                if (part.length > 1) card.addView(label(part[1].replace(")", ""), 13, 0xFF6FA8FF));
+                card.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        d.dismiss();
                         settingsAction(which);
+                        // opcoes de alternar: reabre mostrando o novo valor
+                        if (which == 0 || which == 8 || which == 9 || which == 10 || which == 14 || which == 15) {
+                            onSettings();
+                        }
                     }
-                }).show();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, px(72), 1);
+                lp.setMargins(px(4), px(4), px(4), px(4));
+                row.addView(card, lp);
+            }
+        }
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(list);
+        page.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        d.setContentView(page);
+        d.show();
     }
 
     private void settingsAction(int which) {

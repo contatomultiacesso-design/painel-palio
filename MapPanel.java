@@ -36,7 +36,6 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
-import java.util.Calendar;
 
 /** Mapa da tela inicial. Servidores de busca e rota abaixo sao publicos, so para o beta. */
 class MapPanel extends FrameLayout {
@@ -44,7 +43,7 @@ class MapPanel extends FrameLayout {
 
     private static final String DAY = "https://tiles.openfreemap.org/styles/liberty";
     private static final String NIGHT = "https://tiles.openfreemap.org/styles/dark";
-    private static final String SEARCH = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=";
+    private static final String SEARCH = "https://photon.komoot.io/api/?limit=5&q=";
     private static final String ROUTE = "https://router.project-osrm.org/route/v1/driving/";
 
     private final Host host;
@@ -59,6 +58,9 @@ class MapPanel extends FrameLayout {
     private float bearing;
     private boolean hasFix, hasDest;
     private String routeJson;
+    private int seq;
+    private LinearLayout results;
+    private final Runnable typing = this::search;
 
     /** MapLibre precisa de OpenGL ES 3.0 */
     static boolean supported(Context c) {
@@ -78,7 +80,7 @@ class MapPanel extends FrameLayout {
         view.onCreate((Bundle) null);
         view.setMaximumFps(30);
         addView(view, new LayoutParams(-1, -1));
-        night = isNight();
+        night = true;
 
         arrow = new TextView(c);
         arrow.setText("\u25b2");
@@ -94,6 +96,7 @@ class MapPanel extends FrameLayout {
         side.addView(button("\u25ce", v -> { follow = true; arrow.setVisibility(VISIBLE); camera(true); }));
         mode = button("2D", v -> { tilt = !tilt; ((TextView) v).setText(tilt ? "2D" : "3D"); camera(true); });
         side.addView(mode);
+        side.addView(button("\u263c", v -> { night = !night; if (map != null) loadStyle(); }));
         addView(side, new LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
 
         top = new LinearLayout(c);
@@ -108,9 +111,23 @@ class MapPanel extends FrameLayout {
         query.setPadding(dp(12), 0, dp(12), 0);
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         query.setVisibility(GONE);
-        query.setOnEditorActionListener((v, a, e) -> { search(); return true; });
+        query.setOnEditorActionListener((v, a, e) -> { removeCallbacks(typing); search(); return true; });
+        query.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence t, int a, int b, int n) { }
+            public void onTextChanged(CharSequence t, int a, int b, int n) { }
+            public void afterTextChanged(android.text.Editable t) {
+                removeCallbacks(typing);
+                postDelayed(typing, 600);
+            }
+        });
         top.addView(query, new LinearLayout.LayoutParams(dp(280), dp(44)));
-        addView(top, new LayoutParams(-2, -2, Gravity.START | Gravity.TOP));
+        LinearLayout column = new LinearLayout(c);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(top);
+        results = new LinearLayout(c);
+        results.setOrientation(LinearLayout.VERTICAL);
+        column.addView(results);
+        addView(column, new LayoutParams(-2, -2, Gravity.START | Gravity.TOP));
 
         LinearLayout bottom = new LinearLayout(c);
         bottom.setGravity(Gravity.CENTER_VERTICAL);
@@ -174,11 +191,6 @@ class MapPanel extends FrameLayout {
         return t;
     }
 
-    private static boolean isNight() {
-        int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        return h < 6 || h >= 18;
-    }
-
     private void loadStyle() {
         map.setStyle(new Style.Builder().fromUri(night ? NIGHT : DAY), style -> drawRoute());
     }
@@ -202,10 +214,6 @@ class MapPanel extends FrameLayout {
         if (b >= 0) bearing = b;
         boolean first = !hasFix;
         hasFix = true;
-        if (map != null && night != isNight()) {
-            night = !night;
-            loadStyle();
-        }
         camera(!first);
     }
 
@@ -213,7 +221,11 @@ class MapPanel extends FrameLayout {
         expanded = on;
         expand.setText(on ? "\u2715" : "\ud83d\udd0d");
         query.setVisibility(on ? VISIBLE : GONE);
-        if (!on) keyboardOff();
+        if (!on) {
+            keyboardOff();
+            seq++;
+            results.removeAllViews();
+        }
         host.onMapExpand(on);
     }
 
@@ -238,26 +250,69 @@ class MapPanel extends FrameLayout {
         }
     }
 
+    /** lista de sugestoes enquanto digita */
     private void search() {
         final String q = query.getText().toString().trim();
-        if (q.isEmpty()) return;
-        keyboardOff();
+        final int id = ++seq;
+        if (q.length() < 3) {
+            results.removeAllViews();
+            return;
+        }
+        info.setText("Procurando...");
+        final String near = hasFix ? "&lat=" + lat + "&lon=" + lon : "";
+        new Thread(() -> {
+            try {
+                JSONArray f = new JSONObject(http(SEARCH + URLEncoder.encode(q, "UTF-8") + near))
+                        .getJSONArray("features");
+                post(() -> {
+                    if (id != seq || !expanded) return;
+                    results.removeAllViews();
+                    info.setText(f.length() == 0 ? "Nada encontrado. Tente rua + cidade" : "Toque no destino");
+                    for (int k = 0; k < f.length(); k++) addResult(f.optJSONObject(k));
+                });
+            } catch (Exception e) {
+                post(() -> info.setText("Sem internet ou busca indispon\u00edvel"));
+            }
+        }).start();
+    }
+
+    private void addResult(JSONObject o) {
+        if (o == null) return;
+        JSONObject p = o.optJSONObject("properties");
+        JSONArray c = o.optJSONObject("geometry").optJSONArray("coordinates");
+        String name = p.optString("name", p.optString("street"));
+        StringBuilder where = new StringBuilder();
+        for (String key : new String[]{"street", "district", "city", "state"}) {
+            String v = p.optString(key);
+            if (!v.isEmpty() && !v.equals(name)) where.append(where.length() > 0 ? ", " : "").append(v);
+        }
+        TextView t = new TextView(getContext());
+        t.setText(name + "\n" + where);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(14);
+        t.setMaxLines(2);
+        t.setBackground(round());
+        t.setPadding(dp(12), dp(6), dp(12), dp(6));
+        final double la = c.optDouble(1), lo = c.optDouble(0);
+        t.setOnClickListener(v -> {
+            results.removeAllViews();
+            keyboardOff();
+            route(la, lo);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(328), -2);
+        lp.topMargin = dp(3);
+        results.addView(t, lp);
+    }
+
+    private void route(final double dla, final double dlo) {
         if (!hasFix) {
             info.setText("Aguardando o GPS...");
             return;
         }
-        info.setText("Procurando...");
+        info.setText("Tra\u00e7ando a rota...");
         final double la = lat, lo = lon;
         new Thread(() -> {
             try {
-                String near = "&viewbox=" + (lo - .5) + "," + (la + .5) + "," + (lo + .5) + "," + (la - .5);
-                JSONArray found = new JSONArray(http(SEARCH + URLEncoder.encode(q, "UTF-8") + near));
-                if (found.length() == 0) {
-                    post(() -> info.setText("Destino n\u00e3o encontrado"));
-                    return;
-                }
-                final double dla = found.getJSONObject(0).getDouble("lat");
-                final double dlo = found.getJSONObject(0).getDouble("lon");
                 JSONObject route = new JSONObject(http(ROUTE + lo + "," + la + ";" + dlo + "," + dla
                         + "?overview=full&geometries=geojson")).getJSONArray("routes").getJSONObject(0);
                 final String geo = "{\"type\":\"Feature\",\"properties\":{},\"geometry\":"
@@ -279,7 +334,7 @@ class MapPanel extends FrameLayout {
                                     .include(new LatLng(dla, dlo)).build(), dp(70)));
                 });
             } catch (Exception e) {
-                post(() -> info.setText("Sem internet ou servi\u00e7o indispon\u00edvel"));
+                post(() -> info.setText("Sem internet ou rota indispon\u00edvel"));
             }
         }).start();
     }
