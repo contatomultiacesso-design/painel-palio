@@ -11,8 +11,8 @@ android {
         minSdk 21
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
         targetSdk 34
-        versionCode 15
-        versionName '15.0'
+        versionCode 16
+        versionName '16.0'
     }
 
     signingConfigs {
@@ -45,17 +45,9 @@ dependencies {
     implementation 'org.maplibre.gl:android-sdk-opengl:11.12.1'
 }
 
-// Garagem 3D: copia os arquivos da pagina principal do repositorio para dentro do app
-def web3d = file('src/main/assets')
+// Estudio: fotos <modelo>_apagado e <modelo>_aceso soltas na pagina principal vao para dentro do app
 copy {
     from rootDir
-    include 'garagem3d.html', 'three.min.js', 'GLTFLoader.js', 'OrbitControls.js', 'RoomEnvironment.js',
-            'meshopt_decoder.js', 'cars.json', 'scenery.json', 'CREDITS.md'
-    into web3d
-}
-// qualquer .glb solto na pagina principal vira carro ou cenario
-copy {
-    from rootDir
-    include '*.glb'
-    into new File(web3d, 'g')
+    include '*_apagado.png', '*_aceso.png', '*_apagado.jpg', '*_aceso.jpg', '*_apagado.webp', '*_aceso.webp'
+    into file('src/main/assets/studio')
 }

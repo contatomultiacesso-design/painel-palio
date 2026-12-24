@@ -257,6 +257,8 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     protected void onResume() {
         super.onResume();
         resumed = true;
+        handler.removeCallbacks(nightCheck);
+        handler.post(nightCheck);
         if (mapPanel != null) mapPanel.resume();
         updateEngine();
         refreshShortcuts();
@@ -276,6 +278,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     protected void onPause() {
         super.onPause();
         resumed = false;
+        handler.removeCallbacks(nightCheck);
         if (mapPanel != null) mapPanel.pause();
         updateEngine();
         handler.removeCallbacks(tick);
@@ -388,6 +391,46 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     }
 
     // ---------- carro, relogio, memoria ----------
+    private Bitmap carLitBmp;
+    private final Runnable nightCheck = new Runnable() {
+        public void run() {
+            home.setLit(carLitBmp, Studio.lightsOn(lightsMode()));
+            handler.postDelayed(this, 60000);
+        }
+    };
+
+    @Override
+    public int lightsMode() {
+        return prefs.getInt("lights", 0);
+    }
+
+    @Override
+    public int filter() {
+        return prefs.getInt("carFilter", 0);
+    }
+
+    @Override
+    public boolean lite() {
+        return prefs.getBoolean("light", false);
+    }
+
+    @Override
+    public void onLights(int mode) {
+        prefs.edit().putInt("lights", mode).apply();
+        home.setLit(carLitBmp, Studio.lightsOn(mode));
+    }
+
+    @Override
+    public void onLamp() {
+        onLights(Studio.lightsOn(lightsMode()) ? 2 : 1);
+    }
+
+    @Override
+    public void onFilter(int f) {
+        prefs.edit().putInt("carFilter", f).apply();
+        home.setCarFilter(Studio.filter(f));
+    }
+
     private void loadCar() {
         Bitmap bmp = null;
         String name = Garage.BUILTIN_NAME;
@@ -398,6 +441,12 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 bmp = BitmapFactory.decodeFile(f.getPath());
                 name = garage.nameOf(id);
             }
+        }
+        Bitmap litBmp = null;
+        if (id.startsWith(Studio.PREFIX)) {
+            bmp = Studio.load(this, id.substring(2), false, 1024);
+            litBmp = Studio.load(this, id.substring(2), true, 1024);
+            if (bmp != null) name = Studio.name(id.substring(2));
         }
         if (bmp == null) {
             int rid = getResources().getIdentifier("car_palio", "drawable", getPackageName());
@@ -410,6 +459,11 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         carBmp = bmp;
         home.setCar(bmp, name);
         applyPlate();
+        // nas fotos de estudio a placa so aparece se o usuario tiver posicionado
+        if (id.startsWith(Studio.PREFIX) && !prefs.contains("pq_" + id)) home.setPlate("", false, null);
+        carLitBmp = litBmp;
+        home.setCarFilter(Studio.filter(filter()));
+        home.setLit(litBmp, Studio.lightsOn(lightsMode()));
     }
 
     private float[] parseQuad(String t) {
@@ -533,11 +587,6 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     public void onLowMemory() {
         super.onLowMemory();
         if (mapPanel != null) mapPanel.lowMemory();
-    }
-
-    @Override
-    public void onGarage3D() {
-        startActivity(new Intent(this, Garage3DActivity.class));
     }
 
     private File spinDir() {
@@ -790,8 +839,6 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     public void onGarageSelect(String id) {
         prefs.edit().putString("car", id).apply();
         loadCar();
-        garageScreen.refresh();
-        closeGarage();
     }
 
     @Override

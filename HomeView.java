@@ -44,6 +44,7 @@ class HomeView extends View {
         void onNav();
         void onMapBounds();
         void onToggleLayout();
+        void onLamp();
     }
 
     static final int SLOTS = 5;
@@ -227,6 +228,46 @@ class HomeView extends View {
         accent = Theme.ACCENT[theme];
         buildShaders();
         wake();
+    }
+
+    private Bitmap carLit;
+    private float lit;
+    private android.animation.ValueAnimator lightAnim;
+    private final RectF lampRect = new RectF();
+
+    /** imagem com farois acesos, desenhada por cima da apagada; null quando o carro nao tem */
+    void setLit(Bitmap b, boolean on) {
+        carLit = b;
+        float to = on ? 1f : 0f;
+        if (lightAnim != null) lightAnim.cancel();
+        lightAnim = android.animation.ValueAnimator.ofFloat(lit, to);
+        lightAnim.setDuration(350);
+        lightAnim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+            public void onAnimationUpdate(android.animation.ValueAnimator a) {
+                lit = (Float) a.getAnimatedValue();
+                invalidate();
+            }
+        });
+        lightAnim.start();
+    }
+
+    void setCarFilter(android.graphics.ColorFilter f) {
+        carFilter = f;
+        invalidate();
+    }
+
+    private android.graphics.ColorFilter carFilter;
+
+    private void drawCarBitmap(int alpha) {
+        p.setColorFilter(carFilter);
+        p.setAlpha(alpha);
+        cv.drawBitmap(car, null, rf, p);
+        if (carLit != null && lit > 0f) {
+            p.setAlpha((int) (alpha * lit));
+            cv.drawBitmap(carLit, null, rf, p);
+        }
+        p.setColorFilter(null);
+        p.setAlpha(alpha);
     }
 
     void setCar(Bitmap b, String name) {
@@ -494,8 +535,7 @@ class HomeView extends View {
                 cv.scale(sc, sc, cx, bottom - hv / 2);
             }
             p.setColor(Color.WHITE);
-            p.setAlpha((int) (255 * ce * dim));
-            cv.drawBitmap(car, null, rf, p);
+            drawCarBitmap((int) (255 * ce * dim));
             if (plateBmp != null && plateQuad != null) {
                 for (int k = 0; k < 4; k++) {
                     plateDst[2 * k] = rf.left + plateQuad[2 * k] * rf.width();
@@ -507,6 +547,16 @@ class HomeView extends View {
             cv.restore();
         }
         if (se < 0.3f) txt(carName, 89, 74.5f, 2.4f, MUTED, Paint.Align.CENTER, norm);
+        if (layout == 0) {
+            lampRect.setEmpty();
+            if (carLit != null && se < 0.3f) {
+                lampRect.set(X(112), Y(64), X(123), Y(69));
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(lit > 0.5f ? accent : 0xFF121E33);
+                cv.drawRoundRect(lampRect, 2f * u, 2f * u, p);
+                txt("Far\u00f3is", 117.5f, 67.4f, 2f, 0xFFFFFFFF, Paint.Align.CENTER, bold);
+            }
+        }
     }
 
     void setPlate(String text, boolean dark, float[] quad) {
@@ -1230,8 +1280,7 @@ class HomeView extends View {
             float bottom = Y(48.8f) + bob;
             rf.set(cxx - wv / 2f, bottom - hv, cxx + wv / 2f, bottom);
             p.setColor(Color.WHITE);
-            p.setAlpha((int) (255 * ce));
-            cv.drawBitmap(car, null, rf, p);
+            drawCarBitmap((int) (255 * ce));
             if (plateBmp != null && plateQuad != null) {
                 for (int k = 0; k < 4; k++) {
                     plateDst[2 * k] = rf.left + plateQuad[2 * k] * rf.width();
@@ -1240,6 +1289,13 @@ class HomeView extends View {
                 if (plateM.setPolyToPoly(plateSrc, 0, plateDst, 0, 4)) cv.drawBitmap(plateBmp, plateM, p);
             }
             p.setAlpha(255);
+        }
+        lampRect.setEmpty();
+        if (carLit != null) {
+            lampRect.set(X(x + w - 25.4f), Y(y + 2.6f), X(x + w - 14.4f), Y(y + 6.2f));
+            p.setColor(lit > 0.5f ? accent : 0xFF121E33);
+            cv.drawRoundRect(lampRect, 1.8f * u, 1.8f * u, p);
+            txt("Far\u00f3is", x + w - 19.9f, y + 5.2f, 1.45f, 0xFFFFFFFF, Paint.Align.CENTER, bold);
         }
         // selo da garagem
         rf.set(X(x + w - 13.4f), Y(y + 2.6f), X(x + w - 2.6f), Y(y + 6.2f));
@@ -1696,6 +1752,10 @@ class HomeView extends View {
             return;
         }
         if (listener == null) return;
+        if (!sport && lampRect.contains(x, y)) {
+            listener.onLamp();
+            return;
+        }
         if (!sport && switchRect.contains(x, y)) {
             listener.onToggleLayout();
             return;

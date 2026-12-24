@@ -1,33 +1,21 @@
 package br.com.painel;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Handler;
-import android.os.Looper;
-import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.AdapterView;
-import android.widget.BaseAdapter;
-import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.io.File;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
-/** Tela da garagem: escolher, adicionar, renomear e excluir carros. */
+/** Estudio: carro no centro, farois, filtros e seletor de modelos. */
 class GarageScreen extends FrameLayout {
 
     interface Host {
@@ -35,117 +23,199 @@ class GarageScreen extends FrameLayout {
         void onGarageSelect(String id);
         void onGarageAdd();
         void onGarageSpin();
-        void onGarage3D();
         void onGarageEdit(String id);
+        void onLights(int mode);
+        void onFilter(int filter);
+        int lightsMode();
+        int filter();
+        boolean lite();
         String activeId();
-    }
-
-    private static class Item {
-        String id, name;
-        boolean add;
     }
 
     private final Garage garage;
     private final Host host;
     private int accent = Theme.ACCENT[0];
-    private final List<Item> items = new ArrayList<Item>();
-    private final Map<String, Bitmap> thumbs = new HashMap<String, Bitmap>();
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private ItemAdapter adapter;
+    private final FrameLayout stage;
+    private final ImageView off, on;
+    private final LinearLayout cars, chips;
+    private final ObjectAnimator breath;
+    private ObjectAnimator fade;
+    private String shown;
 
     GarageScreen(Context c, Garage g, Host h) {
         super(c);
         garage = g;
         host = h;
-        setBackgroundColor(0xF20A1018);
         setClickable(true);
-        build(c);
-    }
-
-    private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
-    }
-
-    private void build(Context c) {
+        setBackgroundDrawable(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF05080F, 0xFF101A2E, 0xFF05080F}));
         LinearLayout root = new LinearLayout(c);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(24), dp(14), dp(24), dp(10));
-        addView(root, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.setPadding(dp(16), dp(10), dp(16), dp(10));
+        addView(root, new LayoutParams(-1, -1));
 
         LinearLayout head = new LinearLayout(c);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(c);
-        title.setText("Garagem");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(22);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button spin = new Button(c);
-        spin.setText("Giro 360");
-        spin.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.onGarageSpin();
-            }
-        });
-        head.addView(spin);
-        Button g3d = new Button(c);
-        g3d.setText("Garagem 3D");
-        g3d.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.onGarage3D();
-            }
-        });
-        head.addView(g3d);
-        Button close = new Button(c);
-        close.setText("Fechar");
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.onGarageClose();
-            }
-        });
-        head.addView(close);
+        head.addView(text("Garagem", 22), new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(pill("+ Imagem", false, v -> host.onGarageAdd()));
+        head.addView(pill("Giro 360", false, v -> host.onGarageSpin()));
+        head.addView(pill("\u2715", false, v -> host.onGarageClose()));
         root.addView(head);
 
-        TextView hint = new TextView(c);
-        hint.setText("Toque para escolher o carro. Toque longo para renomear ou excluir. Use imagens PNG sem fundo.");
-        hint.setTextColor(0xFF8091A8);
-        hint.setTextSize(14);
-        hint.setPadding(0, 0, 0, dp(8));
-        root.addView(hint);
+        stage = new FrameLayout(c);
+        off = new ImageView(c);
+        on = new ImageView(c);
+        stage.addView(off, new LayoutParams(-1, -1));
+        stage.addView(on, new LayoutParams(-1, -1));
+        stage.setOnClickListener(v -> toggle());
+        root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
+        breath = ObjectAnimator.ofFloat(stage, "translationY", -dp(2), dp(2));
+        breath.setDuration(2200);
+        breath.setRepeatCount(ValueAnimator.INFINITE);
+        breath.setRepeatMode(ValueAnimator.REVERSE);
 
-        adapter = new ItemAdapter(c);
-        GridView grid = new GridView(c);
-        grid.setNumColumns(4);
-        grid.setVerticalSpacing(dp(12));
-        grid.setHorizontalSpacing(dp(12));
-        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        grid.setAdapter(adapter);
-        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> a, View v, int pos, long id) {
-                Item it = items.get(pos);
-                if (it.add) host.onGarageAdd();
-                else host.onGarageSelect(it.id);
+        chips = new LinearLayout(c);
+        chips.setGravity(Gravity.CENTER);
+        HorizontalScrollView a = new HorizontalScrollView(c);
+        a.setFillViewport(true);
+        a.addView(chips);
+        root.addView(a);
+        cars = new LinearLayout(c);
+        HorizontalScrollView b = new HorizontalScrollView(c);
+        b.addView(cars);
+        root.addView(b);
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private TextView text(String s, int size) {
+        TextView t = new TextView(getContext());
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(Color.WHITE);
+        return t;
+    }
+
+    private GradientDrawable box(boolean active) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(active ? (accent & 0x00FFFFFF) | 0x55000000 : 0xFF121B2E);
+        g.setCornerRadius(dp(18));
+        g.setStroke(dp(1), active ? accent : 0xFF25334F);
+        return g;
+    }
+
+    private TextView pill(String s, boolean active, OnClickListener l) {
+        TextView t = text(s, 14);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(14), dp(8), dp(14), dp(8));
+        t.setBackgroundDrawable(box(active));
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.setMargins(dp(4), dp(3), dp(4), dp(3));
+        t.setLayoutParams(p);
+        return t;
+    }
+
+    private boolean studio() {
+        return host.activeId().startsWith(Studio.PREFIX);
+    }
+
+    private void toggle() {
+        if (!studio()) return;
+        host.onLights(Studio.lightsOn(host.lightsMode()) ? 2 : 1);
+        lights(true);
+        buildChips();
+    }
+
+    private void lights(boolean animate) {
+        float to = Studio.lightsOn(host.lightsMode()) ? 1f : 0f;
+        if (fade != null) fade.cancel();
+        if (animate) {
+            fade = ObjectAnimator.ofFloat(on, "alpha", on.getAlpha(), to);
+            fade.setDuration(350);
+            fade.start();
+        } else {
+            on.setAlpha(to);
+        }
+    }
+
+    private void buildChips() {
+        chips.removeAllViews();
+        if (studio()) {
+            chips.addView(pill("Far\u00f3is", Studio.lightsOn(host.lightsMode()), v -> toggle()));
+            chips.addView(pill("Auto (noite)", host.lightsMode() == 0, v -> {
+                host.onLights(0);
+                lights(true);
+                buildChips();
+            }));
+        }
+        for (int i = 0; i < Studio.FILTERS.length; i++) {
+            final int k = i;
+            chips.addView(pill(Studio.FILTERS[i], host.filter() == i, v -> {
+                host.onFilter(k);
+                tint();
+                buildChips();
+            }));
+        }
+    }
+
+    private void tint() {
+        off.setColorFilter(Studio.filter(host.filter()));
+        on.setColorFilter(Studio.filter(host.filter()));
+    }
+
+    private void showCar() {
+        final String id = host.activeId();
+        if (id.equals(shown)) return;
+        shown = id;
+        off.setImageDrawable(null);
+        on.setImageDrawable(null);
+        new Thread(() -> {
+            final Bitmap a, b;
+            if (id.startsWith(Studio.PREFIX)) {
+                a = Studio.load(getContext(), id.substring(2), false, 1440);
+                b = Studio.load(getContext(), id.substring(2), true, 1440);
+            } else {
+                a = plain(id);
+                b = null;
             }
+            post(() -> {
+                if (!id.equals(shown)) return;
+                off.setImageBitmap(a);
+                on.setImageBitmap(b);
+                lights(false);
+                tint();
+            });
+        }).start();
+    }
+
+    private Bitmap plain(String id) {
+        if (Garage.BUILTIN.equals(id)) {
+            int r = getResources().getIdentifier("car_palio", "drawable", getContext().getPackageName());
+            return r == 0 ? null : BitmapFactory.decodeResource(getResources(), r);
+        }
+        return BitmapFactory.decodeFile(garage.file(id).getPath());
+    }
+
+    private void addCar(final String id, String name) {
+        TextView t = pill(name, id.equals(host.activeId()), v -> {
+            host.onGarageSelect(id);
+            refresh();
         });
-        grid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            @Override
-            public boolean onItemLongClick(AdapterView<?> a, View v, int pos, long id) {
-                Item it = items.get(pos);
-                if (it.add || Garage.BUILTIN.equals(it.id)) return false;
-                host.onGarageEdit(it.id);
+        t.setMinWidth(dp(110));
+        if (!id.startsWith(Studio.PREFIX) && !Garage.BUILTIN.equals(id)) {
+            t.setOnLongClickListener(v -> {
+                host.onGarageEdit(id);
                 return true;
-            }
-        });
-        root.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            });
+        }
+        cars.addView(t);
     }
 
     void setAccent(int a) {
         accent = a;
-        adapter.notifyDataSetChanged();
     }
 
     void onShown() {
@@ -153,134 +223,23 @@ class GarageScreen extends FrameLayout {
     }
 
     void refresh() {
-        items.clear();
-        Item b = new Item();
-        b.id = Garage.BUILTIN;
-        b.name = Garage.BUILTIN_NAME;
-        items.add(b);
-        for (Garage.Car c : garage.cars()) {
-            Item it = new Item();
-            it.id = c.id;
-            it.name = c.name;
-            items.add(it);
-        }
-        Item add = new Item();
-        add.add = true;
-        add.name = "Adicionar carro";
-        items.add(add);
-        adapter.notifyDataSetChanged();
-        loadThumbs();
+        cars.removeAllViews();
+        for (String m : Studio.models(getContext())) addCar(Studio.PREFIX + m, Studio.name(m));
+        addCar(Garage.BUILTIN, Garage.BUILTIN_NAME);
+        for (Garage.Car c : garage.cars()) addCar(c.id, c.name);
+        buildChips();
+        showCar();
     }
 
-    private void loadThumbs() {
-        final List<String> need = new ArrayList<String>();
-        for (Item it : items) {
-            if (!it.add && !thumbs.containsKey(it.id)) need.add(it.id);
-        }
-        if (need.isEmpty()) return;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                for (final String id : need) {
-                    final Bitmap bmp = decodeThumb(id);
-                    ui.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (bmp != null) thumbs.put(id, bmp);
-                            adapter.notifyDataSetChanged();
-                        }
-                    });
-                }
-            }
-        }).start();
-    }
-
-    /** descarta a miniatura de um carro (quando a imagem muda ou ele e excluido) */
     void forget(String id) {
-        thumbs.remove(id);
+        if (id.equals(shown)) shown = null;
     }
 
-    private Bitmap decodeThumb(String id) {
-        try {
-            if (Garage.BUILTIN.equals(id)) {
-                int rid = getResources().getIdentifier("car_palio", "drawable", getContext().getPackageName());
-                if (rid == 0) return null;
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inSampleSize = 3;
-                return BitmapFactory.decodeResource(getResources(), rid, o);
-            }
-            File f = garage.file(id);
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(f.getPath(), o);
-            int s = 1;
-            while (o.outWidth / s > 480) s *= 2;
-            BitmapFactory.Options o2 = new BitmapFactory.Options();
-            o2.inSampleSize = s;
-            return BitmapFactory.decodeFile(f.getPath(), o2);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private class ItemAdapter extends BaseAdapter {
-        private final Context c;
-
-        ItemAdapter(Context c) {
-            this.c = c;
-        }
-
-        @Override
-        public int getCount() {
-            return items.size();
-        }
-
-        @Override
-        public Object getItem(int i) {
-            return items.get(i);
-        }
-
-        @Override
-        public long getItemId(int i) {
-            return i;
-        }
-
-        @Override
-        public View getView(int i, View v, ViewGroup parent) {
-            Item it = items.get(i);
-            boolean active = !it.add && it.id.equals(host.activeId());
-            LinearLayout cell = new LinearLayout(c);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER);
-            cell.setPadding(dp(8), dp(8), dp(8), dp(8));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(14));
-            bg.setColor(0xFF101A2B);
-            bg.setStroke(dp(active ? 3 : 1), active ? accent : 0xFF22304A);
-            cell.setBackgroundDrawable(bg);
-            if (it.add) {
-                TextView plus = new TextView(c);
-                plus.setText("+");
-                plus.setTextColor(accent);
-                plus.setTextSize(44);
-                plus.setGravity(Gravity.CENTER);
-                cell.addView(plus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
-            } else {
-                ImageView iv = new ImageView(c);
-                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                Bitmap b = thumbs.get(it.id);
-                if (b != null) iv.setImageBitmap(b);
-                cell.addView(iv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
-            }
-            TextView tv = new TextView(c);
-            tv.setText(it.name);
-            tv.setTextColor(it.add ? accent : Color.WHITE);
-            tv.setTextSize(14);
-            tv.setGravity(Gravity.CENTER);
-            tv.setSingleLine(true);
-            tv.setEllipsize(TextUtils.TruncateAt.END);
-            cell.addView(tv);
-            return cell;
-        }
+    @Override
+    protected void onVisibilityChanged(View v, int visibility) {
+        super.onVisibilityChanged(v, visibility);
+        if (breath == null) return;
+        if (isShown() && !host.lite()) breath.start();
+        else breath.cancel();
     }
 }
