@@ -13,38 +13,24 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
 import org.maplibre.android.MapLibre;
 import org.maplibre.android.camera.CameraPosition;
 import org.maplibre.android.camera.CameraUpdateFactory;
 import org.maplibre.android.geometry.LatLng;
-import org.maplibre.android.geometry.LatLngBounds;
 import org.maplibre.android.maps.MapLibreMap;
 import org.maplibre.android.maps.MapLibreMapOptions;
 import org.maplibre.android.maps.MapView;
 import org.maplibre.android.maps.OnMapReadyCallback;
 import org.maplibre.android.maps.Style;
 import org.maplibre.android.offline.OfflineManager;
-import org.maplibre.android.style.layers.LineLayer;
-import org.maplibre.android.style.layers.Property;
-import org.maplibre.android.style.layers.PropertyFactory;
-import org.maplibre.android.style.sources.GeoJsonSource;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
 
-/** Mapa da tela inicial. Servidores de busca e rota abaixo sao publicos, so para o beta. */
+/** Mapa da tela inicial. */
 class MapPanel extends FrameLayout {
     interface Host { void onMapExpand(boolean expanded); }
 
     private static final String DAY = "https://tiles.openfreemap.org/styles/liberty";
     private static final String NIGHT = "https://tiles.openfreemap.org/styles/dark";
-    private static final String SEARCH = "https://photon.komoot.io/api/?limit=5&q=";
-    private static final String ROUTE = "https://router.project-osrm.org/route/v1/driving/";
 
     private final Host host;
     private final MapView view;
@@ -52,15 +38,10 @@ class MapPanel extends FrameLayout {
     private final TextView arrow, info, mode, expand;
     private final LinearLayout top;
     private final EditText query;
-    private final Button external;
     private boolean follow = true, tilt = true, night, expanded;
-    private double lat, lon, destLat, destLon;
+    private double lat, lon;
     private float bearing;
-    private boolean hasFix, hasDest;
-    private String routeJson;
-    private int seq;
-    private LinearLayout results;
-    private final Runnable typing = this::search;
+    private boolean hasFix;
 
     /** MapLibre precisa de OpenGL ES 3.0 */
     static boolean supported(Context c) {
@@ -103,7 +84,7 @@ class MapPanel extends FrameLayout {
         expand = button("\ud83d\udd0d", v -> setExpanded(!expanded));
         top.addView(expand);
         query = new EditText(c);
-        query.setHint("Para onde?");
+        query.setHint("Buscar no Waze/Maps");
         query.setSingleLine(true);
         query.setTextColor(Color.WHITE);
         query.setHintTextColor(0xFFAAB4C4);
@@ -111,22 +92,11 @@ class MapPanel extends FrameLayout {
         query.setPadding(dp(12), 0, dp(12), 0);
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         query.setVisibility(GONE);
-        query.setOnEditorActionListener((v, a, e) -> { removeCallbacks(typing); search(); return true; });
-        query.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence t, int a, int b, int n) { }
-            public void onTextChanged(CharSequence t, int a, int b, int n) { }
-            public void afterTextChanged(android.text.Editable t) {
-                removeCallbacks(typing);
-                postDelayed(typing, 600);
-            }
-        });
+        query.setOnEditorActionListener((v, a, e) -> { search(); return true; });
         top.addView(query, new LinearLayout.LayoutParams(dp(280), dp(44)));
         LinearLayout column = new LinearLayout(c);
         column.setOrientation(LinearLayout.VERTICAL);
         column.addView(top);
-        results = new LinearLayout(c);
-        results.setOrientation(LinearLayout.VERTICAL);
-        column.addView(results);
         addView(column, new LayoutParams(-2, -2, Gravity.START | Gravity.TOP));
 
         LinearLayout bottom = new LinearLayout(c);
@@ -138,11 +108,6 @@ class MapPanel extends FrameLayout {
         info.setPadding(dp(8), dp(4), dp(8), dp(4));
         info.setText("\u00a9 OpenStreetMap \u00b7 OpenFreeMap");
         bottom.addView(info);
-        external = new Button(c);
-        external.setText("Abrir no Waze/Maps");
-        external.setVisibility(GONE);
-        external.setOnClickListener(v -> openExternal());
-        bottom.addView(external);
         addView(bottom, new LayoutParams(-2, -2, Gravity.START | Gravity.BOTTOM));
 
         view.getMapAsync(new OnMapReadyCallback() {
@@ -192,7 +157,7 @@ class MapPanel extends FrameLayout {
     }
 
     private void loadStyle() {
-        map.setStyle(new Style.Builder().fromUri(night ? NIGHT : DAY), style -> drawRoute());
+        map.setStyle(new Style.Builder().fromUri(night ? NIGHT : DAY), style -> { });
     }
 
     private void zoom(int d) {
@@ -223,8 +188,6 @@ class MapPanel extends FrameLayout {
         query.setVisibility(on ? VISIBLE : GONE);
         if (!on) {
             keyboardOff();
-            seq++;
-            results.removeAllViews();
         }
         host.onMapExpand(on);
     }
@@ -236,129 +199,13 @@ class MapPanel extends FrameLayout {
         im.hideSoftInputFromWindow(getWindowToken(), 0);
     }
 
-    private static String http(String url) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(8000);
-        c.setRequestProperty("User-Agent", "ApexDash-beta");
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
-            StringBuilder s = new StringBuilder();
-            for (String line; (line = r.readLine()) != null; ) s.append(line);
-            return s.toString();
-        } finally {
-            c.disconnect();
-        }
-    }
-
-    /** lista de sugestoes enquanto digita */
+    /** a busca vai para o Waze/Maps, que conhece muito mais lugares */
     private void search() {
-        final String q = query.getText().toString().trim();
-        final int id = ++seq;
-        if (q.length() < 3) {
-            results.removeAllViews();
-            return;
-        }
-        info.setText("Procurando...");
-        final String near = hasFix ? "&lat=" + lat + "&lon=" + lon : "";
-        new Thread(() -> {
-            try {
-                JSONArray f = new JSONObject(http(SEARCH + URLEncoder.encode(q, "UTF-8") + near))
-                        .getJSONArray("features");
-                post(() -> {
-                    if (id != seq || !expanded) return;
-                    results.removeAllViews();
-                    info.setText(f.length() == 0 ? "Nada encontrado. Tente rua + cidade" : "Toque no destino");
-                    for (int k = 0; k < f.length(); k++) addResult(f.optJSONObject(k));
-                });
-            } catch (Exception e) {
-                post(() -> info.setText("Sem internet ou busca indispon\u00edvel"));
-            }
-        }).start();
-    }
-
-    private void addResult(JSONObject o) {
-        if (o == null) return;
-        JSONObject p = o.optJSONObject("properties");
-        JSONArray c = o.optJSONObject("geometry").optJSONArray("coordinates");
-        String name = p.optString("name", p.optString("street"));
-        StringBuilder where = new StringBuilder();
-        for (String key : new String[]{"street", "district", "city", "state"}) {
-            String v = p.optString(key);
-            if (!v.isEmpty() && !v.equals(name)) where.append(where.length() > 0 ? ", " : "").append(v);
-        }
-        TextView t = new TextView(getContext());
-        t.setText(name + "\n" + where);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(14);
-        t.setMaxLines(2);
-        t.setBackground(round());
-        t.setPadding(dp(12), dp(6), dp(12), dp(6));
-        final double la = c.optDouble(1), lo = c.optDouble(0);
-        t.setOnClickListener(v -> {
-            results.removeAllViews();
-            keyboardOff();
-            route(la, lo);
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(328), -2);
-        lp.topMargin = dp(3);
-        results.addView(t, lp);
-    }
-
-    private void route(final double dla, final double dlo) {
-        if (!hasFix) {
-            info.setText("Aguardando o GPS...");
-            return;
-        }
-        info.setText("Tra\u00e7ando a rota...");
-        final double la = lat, lo = lon;
-        new Thread(() -> {
-            try {
-                JSONObject route = new JSONObject(http(ROUTE + lo + "," + la + ";" + dlo + "," + dla
-                        + "?overview=full&geometries=geojson")).getJSONArray("routes").getJSONObject(0);
-                final String geo = "{\"type\":\"Feature\",\"properties\":{},\"geometry\":"
-                        + route.getJSONObject("geometry") + "}";
-                final String text = String.format("%.1f km \u2022 %d min", route.getDouble("distance") / 1000,
-                        Math.round(route.getDouble("duration") / 60));
-                post(() -> {
-                    routeJson = geo;
-                    destLat = dla;
-                    destLon = dlo;
-                    hasDest = true;
-                    info.setText(text);
-                    external.setVisibility(VISIBLE);
-                    follow = false;
-                    arrow.setVisibility(GONE);
-                    drawRoute();
-                    if (map != null) map.animateCamera(CameraUpdateFactory.newLatLngBounds(
-                            new LatLngBounds.Builder().include(new LatLng(la, lo))
-                                    .include(new LatLng(dla, dlo)).build(), dp(70)));
-                });
-            } catch (Exception e) {
-                post(() -> info.setText("Sem internet ou rota indispon\u00edvel"));
-            }
-        }).start();
-    }
-
-    private void drawRoute() {
-        if (map == null || routeJson == null) return;
-        Style s = map.getStyle();
-        if (s == null || !s.isFullyLoaded()) return;
-        GeoJsonSource src = s.getSourceAs("route");
-        if (src == null) {
-            src = new GeoJsonSource("route");
-            s.addSource(src);
-            s.addLayer(new LineLayer("route-line", "route").withProperties(
-                    PropertyFactory.lineColor("#2F80FF"), PropertyFactory.lineWidth(6f),
-                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND)));
-        }
-        src.setGeoJson(routeJson);
-    }
-
-    private void openExternal() {
-        if (!hasDest) return;
+        String q = query.getText().toString().trim();
+        if (q.isEmpty()) return;
+        keyboardOff();
         try {
-            getContext().startActivity(new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("geo:" + destLat + "," + destLon + "?q=" + destLat + "," + destLon))
+            getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q)))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception e) {
             info.setText("Nenhum app de navega\u00e7\u00e3o instalado");

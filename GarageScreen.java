@@ -35,6 +35,7 @@ class GarageScreen extends FrameLayout {
         void onGarageSelect(String id);
         void onGarageAdd();
         void onGarageSpin();
+        void onGarage3D();
         void onGarageEdit(String id);
         String activeId();
     }
@@ -88,6 +89,15 @@ class GarageScreen extends FrameLayout {
             }
         });
         head.addView(spin);
+        Button g3d = new Button(c);
+        g3d.setText("Garagem 3D");
+        g3d.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                host.onGarage3D();
+            }
+        });
+        head.addView(g3d);
         Button close = new Button(c);
         close.setText("Fechar");
         close.setOnClickListener(new View.OnClickListener() {

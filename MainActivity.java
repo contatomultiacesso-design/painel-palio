@@ -535,6 +535,11 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         if (mapPanel != null) mapPanel.lowMemory();
     }
 
+    @Override
+    public void onGarage3D() {
+        startActivity(new Intent(this, Garage3DActivity.class));
+    }
+
     private File spinDir() {
         File d = new File(getFilesDir(), "spin/" + activeId());
         d.mkdirs();
@@ -1225,8 +1230,16 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
     }
 
     /** painel de ajustes em cartoes, agrupados por assunto */
+    private android.app.Dialog settingsDialog;
+    private android.widget.ScrollView settingsScroll;
+
     private void showSettingsPanel(String[] items) {
-        final android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        // se ja esta aberto, so redesenha: sem piscar e sem perder a rolagem
+        final boolean open = settingsDialog != null && settingsDialog.isShowing();
+        final int scrollY = open ? settingsScroll.getScrollY() : 0;
+        if (!open) settingsDialog = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        final android.app.Dialog d = settingsDialog;
+        final int accent = Theme.ACCENT[theme];
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(0xFF070B14);
@@ -1251,7 +1264,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         String[] groups = {"Apar\u00eancia", "Carro e placa", "Som e motor", "Sistema"};
         int[][] ids = {{0, 16, 8}, {3, 4, 12, 13, 14}, {9, 10, 15, 11}, {1, 2, 7, 5, 6, 17}};
         for (int g = 0; g < groups.length; g++) {
-            TextView title = label(groups[g], 14, 0xFF6FA8FF);
+            TextView title = label(groups[g], 14, accent);
             title.setPadding(px(6), px(12), 0, px(4));
             list.addView(title);
             LinearLayout row = null;
@@ -1267,16 +1280,18 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 card.setPadding(px(14), px(8), px(14), px(8));
-                card.setBackground(box(0xFF121B2E, 16, 0xFF25334F));
+                card.setBackground(box(0xFF121B2E, 16, (accent & 0x00FFFFFF) | 0x80000000));
                 card.addView(label(part[0], 15, 0xFFFFFFFF));
-                if (part.length > 1) card.addView(label(part[1].replace(")", ""), 13, 0xFF6FA8FF));
+                if (part.length > 1) card.addView(label(part[1].replace(")", ""), 13, accent));
                 card.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
-                        d.dismiss();
-                        settingsAction(which);
-                        // opcoes de alternar: reabre mostrando o novo valor
+                        // opcoes de alternar ficam na tela; as outras fecham o painel
                         if (which == 0 || which == 8 || which == 9 || which == 10 || which == 14 || which == 15) {
+                            settingsAction(which);
                             onSettings();
+                        } else {
+                            d.dismiss();
+                            settingsAction(which);
                         }
                     }
                 });
@@ -1285,11 +1300,20 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
                 row.addView(card, lp);
             }
         }
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        final android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(list);
         page.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
         d.setContentView(page);
-        d.show();
+        settingsScroll = sv;
+        if (open) {
+            sv.post(new Runnable() {
+                public void run() {
+                    sv.scrollTo(0, scrollY);
+                }
+            });
+        } else {
+            d.show();
+        }
     }
 
     private void settingsAction(int which) {

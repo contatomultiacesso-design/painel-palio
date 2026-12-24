@@ -1,0 +1,87 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0;background:#070b14;color:#fff;font:14px sans-serif;overflow:hidden}
+canvas{display:block;touch-action:none}
+.bar{position:fixed;left:8px;right:8px;display:flex;gap:8px;align-items:center}
+button,select{background:#121b2ee6;color:#fff;border:1px solid #25334f;border-radius:12px;padding:10px 14px;font-size:14px;max-width:40%}
+#top{top:8px}#bottom{bottom:8px;flex-wrap:wrap}
+.c{width:36px;height:36px;border-radius:18px;padding:0;border:2px solid #fff6}
+#msg{position:fixed;top:64px;width:100%;text-align:center}
+#cred{display:none;position:fixed;inset:0;background:#070b14;overflow:auto;padding:16px;white-space:pre-wrap;word-break:break-word;font-size:12px}
+#cred button{position:fixed;right:12px;top:12px}
+</style></head><body>
+<div class="bar" id="top"><select id="car"></select><select id="scene"></select><span style="flex:1"></span><button onclick="Android.close()">Fechar</button></div>
+<div id="msg"></div>
+<div class="bar" id="bottom"><span id="colors"></span><span style="flex:1"></span><button id="bcred" style="opacity:.7;font-size:11px">Créditos / Licenças</button></div>
+<div id="cred"><button onclick="this.parentNode.style.display='none'">Fechar</button><div id="text"></div></div>
+<script src="three.min.js"></script><script src="GLTFLoader.js"></script><script src="OrbitControls.js"></script><script src="RoomEnvironment.js"></script><script src="meshopt_decoder.js"></script>
+<script>
+const $=id=>document.getElementById(id), msg=t=>$('msg').textContent=t;
+const save=(k,v)=>{try{localStorage[k]=v}catch(e){}}, load=k=>{try{return localStorage[k]}catch(e){}};
+const r=new THREE.WebGLRenderer({antialias:false,powerPreference:'low-power'});
+r.setPixelRatio(1);r.setSize(innerWidth,innerHeight);r.outputEncoding=THREE.sRGBEncoding;document.body.prepend(r.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x070b14);
+scene.environment=new THREE.PMREMGenerator(r).fromScene(new THREE.RoomEnvironment(),0.04).texture;
+const cam=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,0.1,300);cam.position.set(5,2.2,5);
+const orbit=new THREE.OrbitControls(cam,r.domElement);
+Object.assign(orbit,{enablePan:false,minDistance:4,maxDistance:9,minPolarAngle:0.8,maxPolarAngle:1.52});
+orbit.target.set(0,0.7,0);orbit.update();
+let pending=false;
+function draw(){if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;r.render(scene,cam)})}
+orbit.addEventListener('change',draw);
+const loader=new THREE.GLTFLoader();loader.setMeshoptDecoder(MeshoptDecoder);
+const studio=new THREE.Group();scene.add(studio);
+function flat(geo,color,y){const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:new THREE.Color(color).convertSRGBToLinear()}));m.rotation.x=-Math.PI/2;m.position.y=y;studio.add(m)}
+flat(new THREE.CircleGeometry(7,64),0x111a2c,-0.04);flat(new THREE.CircleGeometry(3.4,64),0x18233a,-0.03);
+flat(new THREE.RingGeometry(3.4,3.47,64),0x2f80ff,-0.02);flat(new THREE.RingGeometry(6.9,7,64),0x1d3f7a,-0.02);
+let car,room,cars={},paint=[],wanted={};
+function drop(o){if(!o)return;scene.remove(o);o.traverse(m=>{if(!m.isMesh)return;m.geometry.dispose();[].concat(m.material).forEach(x=>{for(const k in x)if(x[k]&&x[k].isTexture)x[k].dispose();x.dispose()})})}
+function get(file,slot,done){wanted[slot]=file;msg('Carregando...');
+ loader.load('g/'+file,g=>{if(wanted[slot]!==file)return;msg('');done(g.scene);draw()},undefined,()=>msg('Não consegui abrir '+file))}
+function box(o){o.updateMatrixWorld(true);return new THREE.Box3().setFromObject(o)}
+// mede o carro ignorando pontos soltos longe dele (alguns modelos tem)
+function bounds(o){o.updateMatrixWorld(true);const xs=[],ys=[],zs=[],v=new THREE.Vector3();
+ o.traverse(m=>{const p=m.isMesh&&m.geometry.attributes.position;if(!p)return;const step=Math.max(1,p.count/3000|0);
+  for(let i=0;i<p.count;i+=step){v.fromBufferAttribute(p,i).applyMatrix4(m.matrixWorld);xs.push(v.x);ys.push(v.y);zs.push(v.z)}});
+ const q=(a,f)=>a[Math.floor((a.length-1)*f)];[xs,ys,zs].forEach(a=>a.sort((x,y)=>x-y));
+ return new THREE.Box3(new THREE.Vector3(q(xs,.01),q(ys,.005),q(zs,.01)),new THREE.Vector3(q(xs,.99),q(ys,.995),q(zs,.99)))}
+function setCar(file){save('car',file);get(file,'car',o=>{
+ drop(car);
+ if(file==='hyundai-hb20.glb'){const junk=[];o.traverse(m=>{if(m.isMesh&&/Civic/.test(m.material.name))junk.push(m)});junk.forEach(m=>m.parent.remove(m))}
+ let s=bounds(o).getSize(new THREE.Vector3());o.scale.multiplyScalar(4.5/Math.max(s.x,s.z));
+ let b=bounds(o),c=b.getCenter(new THREE.Vector3());o.position.sub(new THREE.Vector3(c.x,b.min.y,c.z));
+ car=new THREE.Group();car.add(o);scene.add(car);
+ if(file==='fiat-palio.glb')wheels(car,box(o).getSize(new THREE.Vector3()));
+ const info=cars[file],names=info&&info.paint?info.paint.materials:[];paint=[];
+ o.traverse(m=>{if(m.isMesh)[].concat(m.material).forEach(x=>{const key=file==='fiat-palio.glb'?Math.abs(x.color.g-1)<0.01&&x.color.b<0.01&&x.color.r<0.3:names.includes(x.name);
+   if(key&&!paint.includes(x))paint.push(x)})});
+ $('colors').style.visibility=paint.length?'visible':'hidden';
+ const saved=load('color:'+file)||(file==='fiat-palio.glb'?'#c9ced6':'');if(saved)color(saved);});}
+function wheels(g,s){const alongX=s.x>s.z,L=alongX?s.x:s.z,W=alongX?s.z:s.x,R=L*0.081;
+ const tyre=new THREE.MeshStandardMaterial({color:0x0b0b0c,roughness:0.9}),rim=new THREE.MeshStandardMaterial({color:0x222428,metalness:0.8,roughness:0.35});
+ for(const a of[-0.31,0.31])for(const side of[-1,1]){const w=new THREE.Group();
+  w.add(new THREE.Mesh(new THREE.CylinderGeometry(R,R,0.3,28),tyre),new THREE.Mesh(new THREE.CylinderGeometry(R*0.62,R*0.62,0.32,28),rim));
+  if(alongX){w.rotation.x=Math.PI/2;w.position.set(a*L,R,side*(W/2-0.3))}else{w.rotation.z=Math.PI/2;w.position.set(side*(W/2-0.3),R,a*L)}g.add(w)}}
+function color(h){paint.forEach(m=>m.color.set(h).convertSRGBToLinear());save('color:'+wanted.car,h);draw()}
+function setRoom(file){save('scene',file);studio.visible=!file;if(!file){wanted.room='';drop(room);room=null;msg('');draw();return}
+ get(file,'room',o=>{drop(room);room=new THREE.Group();room.add(o);
+ let s=box(room).getSize(new THREE.Vector3()),w=Math.max(s.x,s.z);
+ if(w>40||w<8)room.scale.multiplyScalar(20/w);
+ let b=box(room),c=b.getCenter(new THREE.Vector3());
+ const hit=new THREE.Raycaster(new THREE.Vector3(c.x,b.min.y+(b.max.y-b.min.y)*0.4,c.z),new THREE.Vector3(0,-1,0)).intersectObject(room,true)[0];
+ room.position.set(-c.x,-(hit?hit.point.y:b.min.y),-c.z);scene.add(room);});}
+['#c9ced6','#f4f5f7','#111216','#b4141c','#1546a8','#0f6b3a','#f2b705','#e0601a'].forEach(h=>{const x=document.createElement('button');x.className='c';x.style.background=h;x.onclick=()=>color(h);$('colors').appendChild(x);$('colors').append(' ')});
+$('bcred').onclick=()=>fetch('CREDITS.md').then(x=>x.text()).then(t=>{$('text').textContent=t.replace(/\[((?:[^\[\]]|\[[^\]]*\])*)\]\((http[^)]*)\)/g,'$1\n$2').replace(/[`#*]/g,'');$('cred').style.display='block'});
+const json=f=>fetch(f).then(x=>x.json());
+Promise.all([json('list.json'),json('cars.json'),json('scenery.json')]).then(([files,c,s])=>{
+ c.cars.forEach(x=>cars[x.file]=x);
+ const rooms={};s.scenery.forEach(x=>rooms[x.file.split('/').pop()]=x.name);
+ const add=(sel,v,t)=>sel.add(new Option(t,v));add($('scene'),'','Estúdio Apex');
+ files.sort().forEach(f=>{if(rooms[f])add($('scene'),f,rooms[f]);else add($('car'),f,cars[f]?cars[f].brand+' '+cars[f].model:f)});
+ const pick=(sel,k,def)=>{const v=load(k);if(v!==undefined&&[...sel.options].some(o=>o.value===v))sel.value=v;else if(def)sel.value=def;return sel.value};
+ $('car').onchange=e=>setCar(e.target.value);$('scene').onchange=e=>setRoom(e.target.value);
+ if($('car').options.length)setCar(pick($('car'),'car','fiat-palio.glb'));else msg('Nenhum carro .glb no app');
+ setRoom(pick($('scene'),'scene',''));draw();
+}).catch(()=>msg('Erro ao ler os catálogos'));
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight);draw()});
+</script></body></html>
