@@ -65,6 +65,8 @@ class GarageScreen extends FrameLayout {
         stage = new FrameLayout(c);
         off = new ImageView(c);
         on = new ImageView(c);
+        off.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        on.setScaleType(ImageView.ScaleType.FIT_CENTER);
         stage.addView(off, new LayoutParams(-1, -1));
         stage.addView(on, new LayoutParams(-1, -1));
         stage.setOnClickListener(v -> toggle());
@@ -176,7 +178,8 @@ class GarageScreen extends FrameLayout {
             final Bitmap a, b;
             if (id.startsWith(Studio.PREFIX)) {
                 a = Studio.load(getContext(), id.substring(2), false, 1440);
-                b = Studio.load(getContext(), id.substring(2), true, 1440);
+                Bitmap acesa = Studio.load(getContext(), id.substring(2), true, 1440);
+                b = acesa != null ? acesa : a;
             } else {
                 a = plain(id);
                 b = null;

@@ -446,6 +446,7 @@ public class MainActivity extends Activity implements HomeView.Listener, Locatio
         if (id.startsWith(Studio.PREFIX)) {
             bmp = Studio.load(this, id.substring(2), false, 1024);
             litBmp = Studio.load(this, id.substring(2), true, 1024);
+            if (litBmp == null) litBmp = bmp;
             if (bmp != null) name = Studio.name(id.substring(2));
         }
         if (bmp == null) {

@@ -1,6 +1,5 @@
 package br.com.painel;
 
-import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -16,12 +15,12 @@ import java.util.List;
 final class Studio {
     static final String PREFIX = "s:";
     static final String[] FILTERS = {"Original", "Noite", "Azul", "Quente", "Neon"};
-    private static final String[] EXT = {".png", ".webp", ".jpg", ".jpeg"};
 
+    /** aceita tambem extensao repetida, como civic_apagado.png.png */
     private static String file(Context c, String base) {
         try {
             for (String f : c.getAssets().list("studio")) {
-                for (String e : EXT) if (f.equalsIgnoreCase(base + e)) return "studio/" + f;
+                if (f.toLowerCase().startsWith(base.toLowerCase() + ".")) return "studio/" + f;
             }
         } catch (Exception ignored) {
         }
@@ -45,27 +44,19 @@ final class Studio {
         return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    /** reduz a imagem conforme a tela e a memoria, para nao estourar em central fraca */
+    /** RGB_565 poupa memoria nas fotos sem transparencia; limita a largura */
     static Bitmap load(Context c, String model, boolean lit, int max) {
         String path = file(c, model + (lit ? "_aceso" : "_apagado"));
         if (path == null) return null;
-        try {
-            ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
-            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-            am.getMemoryInfo(mi);
-            if (mi.totalMem < 3L * 1024 * 1024 * 1024) max = Math.min(max, 1024);
+        try (InputStream in = c.getAssets().open(path)) {
             BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            InputStream in = c.getAssets().open(path);
-            BitmapFactory.decodeStream(in, null, o);
-            in.close();
-            BitmapFactory.Options o2 = new BitmapFactory.Options();
-            o2.inSampleSize = 1;
-            while (o.outWidth / o2.inSampleSize > max * 3 / 2) o2.inSampleSize *= 2;
-            in = c.getAssets().open(path);
-            Bitmap b = BitmapFactory.decodeStream(in, null, o2);
-            in.close();
-            return b;
+            o.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap b = BitmapFactory.decodeStream(in, null, o);
+            int limit = Math.min(max, 1280);
+            if (b == null || b.getWidth() <= limit) return b;
+            Bitmap small = Bitmap.createScaledBitmap(b, limit, b.getHeight() * limit / b.getWidth(), true);
+            if (small != b) b.recycle();
+            return small;
         } catch (Exception | OutOfMemoryError e) {
             return null;
         }
