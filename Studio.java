@@ -44,13 +44,13 @@ final class Studio {
         return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    /** RGB_565 poupa memoria nas fotos sem transparencia; limita a largura */
+    /** ARGB_8888 mantem o fundo transparente; limita a largura */
     static Bitmap load(Context c, String model, boolean lit, int max) {
         String path = file(c, model + (lit ? "_aceso" : "_apagado"));
         if (path == null) return null;
         try (InputStream in = c.getAssets().open(path)) {
             BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inPreferredConfig = Bitmap.Config.RGB_565;
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap b = BitmapFactory.decodeStream(in, null, o);
             int limit = Math.min(max, 1280);
             if (b == null || b.getWidth() <= limit) return b;

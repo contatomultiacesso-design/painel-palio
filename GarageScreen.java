@@ -5,6 +5,10 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
@@ -41,6 +45,7 @@ class GarageScreen extends FrameLayout {
     private final ObjectAnimator breath;
     private ObjectAnimator fade;
     private String shown;
+    private final Shadow shadow;
 
     GarageScreen(Context c, Garage g, Host h) {
         super(c);
@@ -67,11 +72,15 @@ class GarageScreen extends FrameLayout {
         on = new ImageView(c);
         off.setScaleType(ImageView.ScaleType.FIT_CENTER);
         on.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        stage.addView(off, new LayoutParams(-1, -1));
-        stage.addView(on, new LayoutParams(-1, -1));
+        shadow = new Shadow(c);
+        FrameLayout body = new FrameLayout(c);
+        body.addView(off, new LayoutParams(-1, -1));
+        body.addView(on, new LayoutParams(-1, -1));
+        stage.addView(shadow, new LayoutParams(-1, -1));
+        stage.addView(body, new LayoutParams(-1, -1));
         stage.setOnClickListener(v -> toggle());
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
-        breath = ObjectAnimator.ofFloat(stage, "translationY", -dp(2), dp(2));
+        breath = ObjectAnimator.ofFloat(body, "translationY", -dp(2), dp(2));
         breath.setDuration(2200);
         breath.setRepeatCount(ValueAnimator.INFINITE);
         breath.setRepeatMode(ValueAnimator.REVERSE);
@@ -173,6 +182,7 @@ class GarageScreen extends FrameLayout {
         if (id.equals(shown)) return;
         shown = id;
         off.setImageDrawable(null);
+        shadow.set(null, null);
         on.setImageDrawable(null);
         new Thread(() -> {
             final Bitmap a, b;
@@ -184,14 +194,63 @@ class GarageScreen extends FrameLayout {
                 a = plain(id);
                 b = null;
             }
+            final float[] base = wheels(a);
             post(() -> {
                 if (!id.equals(shown)) return;
                 off.setImageBitmap(a);
+                shadow.set(a, base);
                 on.setImageBitmap(b);
                 lights(false);
                 tint();
             });
         }).start();
+    }
+
+    /** acha onde o desenho do carro comeca e termina: {esquerda, direita, base}, de 0 a 1 */
+    private static float[] wheels(Bitmap b) {
+        if (b == null || !b.hasAlpha()) return null; // foto com fundo nao leva sombra
+        int w = b.getWidth(), h = b.getHeight(), left = w, right = 0, bottom = 0;
+        for (int y = 0; y < h; y += 3) {
+            for (int x = 0; x < w; x += 3) {
+                if ((b.getPixel(x, y) >>> 24) > 128) {
+                    left = Math.min(left, x);
+                    right = Math.max(right, x);
+                    bottom = y;
+                }
+            }
+        }
+        return right > left ? new float[]{(float) left / w, (float) right / w, (float) bottom / h} : null;
+    }
+
+    /** sombra oval suave, parada no chao enquanto o carro respira */
+    private static class Shadow extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Bitmap car;
+        private float[] base;
+
+        Shadow(Context c) {
+            super(c);
+            p.setShader(new RadialGradient(0, 0, 1, new int[]{0xCC000000, 0x77000000, 0x00000000},
+                    new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
+        }
+
+        void set(Bitmap b, float[] f) {
+            car = b;
+            base = f;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (car == null || base == null) return;
+            float s = Math.min((float) getWidth() / car.getWidth(), (float) getHeight() / car.getHeight());
+            float w = car.getWidth() * s, h = car.getHeight() * s;
+            float x = (getWidth() - w) / 2, y = (getHeight() - h) / 2;
+            float half = (base[1] - base[0]) * w * 0.52f;
+            c.translate(x + (base[0] + base[1]) / 2 * w, y + base[2] * h - h * 0.015f);
+            c.scale(half, half * 0.13f);
+            c.drawCircle(0, 0, 1, p);
+        }
     }
 
     private Bitmap plain(String id) {
