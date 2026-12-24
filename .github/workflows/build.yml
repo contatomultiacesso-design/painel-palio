@@ -16,12 +16,13 @@ jobs:
 
       - name: Organizar arquivos
         run: |
-          mkdir -p app/src/main/java/br/com/painel app/src/main/res/mipmap-xxhdpi app/src/main/res/drawable-nodpi
+          mkdir -p app/src/main/java/br/com/painel app/src/main/res/mipmap-xxhdpi app/src/main/res/drawable-nodpi app/src/main/assets/studio
           mv app-build.gradle app/build.gradle
           mv AndroidManifest.xml app/src/main/
           mv *.java app/src/main/java/br/com/painel/
           mv ic_launcher.png app/src/main/res/mipmap-xxhdpi/
           mv car_palio.webp app/src/main/res/drawable-nodpi/
+          mv *_apagado.* *_aceso.* app/src/main/assets/studio/ 2>/dev/null || true
 
       - uses: actions/setup-java@v4
         with:
